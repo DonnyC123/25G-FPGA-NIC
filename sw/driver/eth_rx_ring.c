@@ -1,5 +1,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ":%s: " fmt, __func__
 
+#include <linux/if_vlan.h>
+
 #include "eth_mod.h"
 
 static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
@@ -135,7 +137,6 @@ int rx_ring_init(struct net_device_priv* xndev) {
 	rx_ring->count = c2h_engine->desc_max;
 	rx_ring->dev = &xdev->pdev->dev;
 	rx_ring->net_dev = xndev->net_dev;
-	rx_ring->buffer_len = RX_BUFFER_LEN;
 
 	hw_desc_ring_size = sizeof(*rx_ring->hw_desc_ring_virt) * c2h_engine->desc_max;
 	hw_res_ring_size = sizeof(*rx_ring->hw_res_ring_virt) * c2h_engine->desc_max;
@@ -199,7 +200,7 @@ void rx_ring_free(struct net_device_priv* xndev) {
 static int rx_page_pool_create(struct xdma_rx_ring* rx_ring) {
 	struct page_pool_params params = {
 		.flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV,
-		.order = 0,
+		.order = rx_ring->page_order,
 		.pool_size = rx_ring->count,
 		.nid = dev_to_node(rx_ring->dev),
 		.dev = rx_ring->dev,
@@ -217,9 +218,17 @@ static int rx_page_pool_create(struct xdma_rx_ring* rx_ring) {
 	return 0;
 }
 
+// One buffer holds a whole frame; build_skb needs the headroom and shared info around it
+static void rx_size_buffers(struct xdma_rx_ring* rx_ring) {
+	u32 frame_len = sizeof(struct eth_rx_meta) + VLAN_ETH_HLEN + rx_ring->net_dev->mtu + ETH_FCS_LEN;
+	u32 shinfo_len = SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+	rx_ring->buffer_len = max_t(u32, frame_len, RX_BUFFER_LEN);
+	rx_ring->page_order = get_order(RX_HEADROOM + rx_ring->buffer_len + shinfo_len);
+}
+
 static int alloc_rx_pages(struct xdma_rx_ring* rx_ring) {
-	// build_skb needs the headroom and shared info around the frame.
-	BUILD_BUG_ON(RX_HEADROOM + RX_BUFFER_LEN + SKB_DATA_ALIGN(sizeof(struct skb_shared_info)) > PAGE_SIZE);
+	rx_size_buffers(rx_ring);
 
 	int rv = rx_page_pool_create(rx_ring);
 	if (rv) {

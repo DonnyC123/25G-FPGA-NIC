@@ -41,6 +41,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 }
 
 #define ETH_MAX_PORTS	   2
+#define ETH_MAX_MTU_HW	   9000
 #define WATCHDOG_PERIOD	   (5 * HZ)
 #define RX_BUFFER_LEN	   2048
 #define RX_HEADROOM	   NET_SKB_PAD
@@ -123,6 +124,9 @@ struct xdma_rx_ring {
 
 	// Size of these buffer length
 	u32 buffer_len;
+
+	// Order of each page_pool page; sized from the MTU at open
+	u32 page_order;
 
 	// Driver's "Clean" Index: Next desc to check for a completed packet.
 	u32 driver_ci;

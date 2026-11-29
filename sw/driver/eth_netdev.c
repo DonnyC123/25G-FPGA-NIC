@@ -51,7 +51,7 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 		void* page_buf = page_address(page);
 		struct eth_rx_meta* meta = page_buf + RX_HEADROOM;
 
-		struct sk_buff* skb = napi_build_skb(page_buf, PAGE_SIZE);
+		struct sk_buff* skb = napi_build_skb(page_buf, PAGE_SIZE << rx_ring->page_order);
 		if (unlikely(!skb)) {
 			net_dev->stats.rx_dropped++;
 			page_pool_recycle_direct(rx_ring->page_pool, page);
@@ -439,8 +439,21 @@ static int eth_close(struct net_device* net_dev) {
 	return 0;
 }
 
+// RX buffers are sized from the MTU at open, so a running interface is reopened
+static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
+	if (!netif_running(net_dev)) {
+		WRITE_ONCE(net_dev->mtu, new_mtu);
+		return 0;
+	}
+
+	eth_close(net_dev);
+	WRITE_ONCE(net_dev->mtu, new_mtu);
+	return eth_open(net_dev);
+}
+
 const struct net_device_ops netdev_ops = {
 	.ndo_open = eth_open,
 	.ndo_stop = eth_close,
 	.ndo_start_xmit = eth_xmit_frame,
+	.ndo_change_mtu = eth_change_mtu,
 };

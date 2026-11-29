@@ -111,6 +111,7 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	net_dev->netdev_ops = &netdev_ops;
 	net_dev->dev_port = port;
 	net_dev->watchdog_timeo = WATCHDOG_PERIOD;
+	net_dev->max_mtu = ETH_MAX_MTU_HW;
 	// tx features
 	net_dev->hw_features |= TX_FEATURES;
 	net_dev->features |= TX_FEATURES;
