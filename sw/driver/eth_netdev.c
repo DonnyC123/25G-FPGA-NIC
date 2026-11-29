@@ -408,6 +408,27 @@ static int eth_up(struct net_device_priv* xndev) {
 	return 0;
 }
 
+static void eth_link_update(struct net_device_priv* xndev) {
+	bool locked = ioread32(xndev->regs + NIC_REG_STATUS) & NIC_STATUS_RX_LOCKED;
+	struct net_device* net_dev = xndev->net_dev;
+
+	if (locked == netif_carrier_ok(net_dev))
+		return;
+
+	netdev_info(net_dev, "link %s\n", locked ? "up" : "down");
+	if (locked)
+		netif_carrier_on(net_dev);
+	else
+		netif_carrier_off(net_dev);
+}
+
+static void eth_link_timer(struct timer_list* t) {
+	struct net_device_priv* xndev = from_timer(xndev, t, link_timer);
+
+	eth_link_update(xndev);
+	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
+}
+
 static int eth_open(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	if (!xndev) {
@@ -421,7 +442,10 @@ static int eth_open(struct net_device* net_dev) {
 		netdev_err(net_dev, "Cannot open interface, aborting\n");
 		return rv;
 	}
-	netif_carrier_on(net_dev);
+
+	timer_setup(&xndev->link_timer, eth_link_timer, 0);
+	eth_link_update(xndev);
+	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
 	return 0;
 }
 
@@ -430,6 +454,7 @@ static int eth_close(struct net_device* net_dev) {
 	if (!xndev)
 		return -EINVAL;
 
+	timer_delete_sync(&xndev->link_timer);
 	netif_carrier_off(net_dev);
 	netif_tx_disable(net_dev);
 
@@ -473,6 +498,17 @@ static int eth_close(struct net_device* net_dev) {
 	return 0;
 }
 
+// The hw drop counters count since the bitstream was loaded
+static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64* stats) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+
+	netdev_stats_to_stats64(stats, &net_dev->stats);
+	stats->rx_missed_errors = ioread32(xndev->regs + NIC_REG_RX_OVERFLOW);
+	stats->rx_crc_errors = ioread32(xndev->regs + NIC_REG_RX_CRC);
+	stats->rx_frame_errors = ioread32(xndev->regs + NIC_REG_RX_PCS);
+	stats->rx_errors += stats->rx_crc_errors + stats->rx_frame_errors;
+}
+
 // The hw segments IPv4/TCP only, within these mss and header limits
 static netdev_features_t eth_features_check(struct sk_buff* skb, struct net_device* net_dev,
 					    netdev_features_t features) {
@@ -505,4 +541,5 @@ const struct net_device_ops netdev_ops = {
 	.ndo_start_xmit = eth_xmit_frame,
 	.ndo_change_mtu = eth_change_mtu,
 	.ndo_features_check = eth_features_check,
+	.ndo_get_stats64 = eth_get_stats64,
 };

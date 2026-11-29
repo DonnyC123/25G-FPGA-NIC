@@ -107,6 +107,7 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	xndev->xdev = epdev->xdev;
 	xndev->net_dev = net_dev;
 	xndev->port = port;
+	xndev->regs = epdev->xdev->bar[epdev->xdev->user_bar_idx] + port * NIC_REGS_PORT_STRIDE;
 
 	net_dev->netdev_ops = &netdev_ops;
 	net_dev->dev_port = port;
@@ -245,6 +246,12 @@ static int probe_one(struct pci_dev* pdev, const struct pci_device_id* id) {
 	epdev->num_ports = min3(h2c_channel_max, c2h_channel_max, ETH_MAX_PORTS);
 	if (!epdev->num_ports) {
 		pr_err("No H2C/C2H channel pair found\n");
+		rv = -ENODEV;
+		goto err_close;
+	}
+
+	if (xdev->user_bar_idx < 0) {
+		pr_err("No user BAR for the nic registers\n");
 		rv = -ENODEV;
 		goto err_close;
 	}

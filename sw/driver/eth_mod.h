@@ -57,6 +57,15 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define ETH_TX_META_CSUM   BIT(0)
 #define ETH_TX_META_TSO	   BIT(1)
 
+// Per-port nic_regs block in the user BAR; matches hw/common/pkg/nic_regs_pkg.sv
+#define NIC_REGS_PORT_STRIDE 0x400
+#define NIC_REG_STATUS	     0x080
+#define NIC_REG_RX_OVERFLOW  0x084
+#define NIC_REG_RX_CRC	     0x088
+#define NIC_REG_RX_PCS	     0x08C
+#define NIC_STATUS_RX_LOCKED BIT(0)
+#define LINK_POLL_PERIOD     HZ
+
 #define ETH_RX_HASH_NONE 0
 #define ETH_RX_HASH_L3	 1
 #define ETH_RX_HASH_L4	 2
@@ -200,6 +209,12 @@ struct net_device_priv {
 
 	// SFP port, also the XDMA H2C/C2H channel this netdev uses.
 	int port;
+
+	// This port's nic_regs block
+	void __iomem* regs;
+
+	// Polls rx_locked to drive the carrier while the interface is up
+	struct timer_list link_timer;
 };
 
 struct eth_pci_dev {
