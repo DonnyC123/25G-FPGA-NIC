@@ -249,11 +249,9 @@ int rx_napi_poll(struct napi_struct* napi, int weight) {
 	if (rv_refill)
 		return weight;
 
-	if (packets_processed < weight) {
-		napi_complete_done(napi, packets_processed);
+	if (packets_processed < weight && napi_complete_done(napi, packets_processed))
 		write_register(XDMA_CTRL_IE_DESC_COMPLETED, &regs->interrupt_enable_mask_w1s,
 			       (unsigned long)&regs->interrupt_enable_mask_w1s - (unsigned long)regs);
-	}
 
 	return packets_processed;
 }
@@ -268,9 +266,7 @@ int tx_napi_poll(struct napi_struct* napi, int weight) {
 	if (netif_queue_stopped(tx_ring->net_dev) && tx_free_slots(tx_ring) >= TX_DESC_NEEDED)
 		netif_wake_queue(tx_ring->net_dev);
 
-	if (packets_processed < weight) {
-		napi_complete_done(napi, packets_processed);
-
+	if (packets_processed < weight && napi_complete_done(napi, packets_processed)) {
 		write_register(XDMA_CTRL_IE_DESC_COMPLETED, &regs->interrupt_enable_mask_w1s,
 			       (unsigned long)&regs->interrupt_enable_mask_w1s - (unsigned long)regs);
 
