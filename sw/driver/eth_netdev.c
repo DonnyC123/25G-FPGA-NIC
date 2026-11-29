@@ -471,6 +471,14 @@ int eth_open(struct net_device* net_dev) {
 	return 0;
 }
 
+// Stopping the H2C engine mid-frame leaves it busy, so let the granted descriptors finish first
+static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
+	u32 posted = ((tx_ring->driver_pi - tx_ring->driver_ci) & TX_RING_MASK) - tx_ring->pending_desc;
+
+	for (int timeout = SGDMA_TIMEOUT; timeout && tx_new_completions(tx_ring) != posted; timeout--)
+		mdelay(1);
+}
+
 int eth_close(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	if (!xndev)
@@ -483,9 +491,10 @@ int eth_close(struct net_device* net_dev) {
 	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
 
 	if (tx_ring && tx_ring->h2c_engine) {
+		napi_disable(&tx_ring->napi);
+		tx_ring_drain(tx_ring);
 		stop_tx_sgdma(tx_ring);
 		free_irq(tx_ring->h2c_engine->msix_irq_line, xndev);
-		napi_disable(&tx_ring->napi);
 
 		u32 ci = tx_ring->driver_ci;
 		u32 pi = tx_ring->driver_pi;
