@@ -19,8 +19,9 @@ static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_hi)\n", w, (void*)&sgdma->first_desc_hi);
 	write_register(w, &sgdma->first_desc_hi, (unsigned long)&sgdma->first_desc_hi - (unsigned long)sgdma);
 
-	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", 0, (void*)&sgdma->first_desc_adjacent);
-	write_register(0, &sgdma->first_desc_adjacent,
+	w = eth_desc_next_adj(rx_ring->hw_desc_ring_phys, rx_ring->count, 0);
+	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", w, (void*)&sgdma->first_desc_adjacent);
+	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
 	// Clamp initial grant: desc_max can exceed the 10-bit credit field.
@@ -41,7 +42,8 @@ void rx_xdma_desc_set(struct xdma_rx_ring* rx_ring, u32 idx, dma_addr_t dma, int
 	struct xdma_desc* desc = rx_ring->hw_desc_ring_virt + idx;
 	u32 next_idx = (idx + 1) % rx_ring->count;
 
-	desc->control = cpu_to_le32(DESC_MAGIC | XDMA_DESC_COMPLETED);
+	u32 adj = eth_desc_next_adj(rx_ring->hw_desc_ring_phys, rx_ring->count, next_idx);
+	desc->control = cpu_to_le32(DESC_MAGIC | (adj << XDMA_DESC_ADJ_SHIFT) | XDMA_DESC_COMPLETED);
 	desc->bytes = cpu_to_le32(len);
 
 	desc->src_addr_lo = cpu_to_le32(PCI_DMA_L(wb_phys));

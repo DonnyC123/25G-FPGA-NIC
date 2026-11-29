@@ -30,6 +30,16 @@
 #define XDMA_DESC_ADJ_SHIFT 8
 #define XDMA_DESC_ADJ_MASK  (0x3FUL << XDMA_DESC_ADJ_SHIFT)
 
+static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_idx) {
+	dma_addr_t next_phys = ring_phys + (dma_addr_t)next_idx * sizeof(struct xdma_desc);
+	u32 remaining = count - next_idx;
+	if (remaining <= 1)
+		return 0;
+
+	u32 block_idx = ((PCI_DMA_L(next_phys) & (XDMA_PAGE_SIZE - 1)) >> 5) % XDMA_MAX_ADJ_BLOCK_SIZE;
+	return min_t(u32, XDMA_MAX_ADJ_BLOCK_SIZE - block_idx - 1, remaining - 1);
+}
+
 #define ETH_MAX_PORTS	   2
 #define WATCHDOG_PERIOD	   (5 * HZ)
 #define RX_BUFFER_LEN	   2048
