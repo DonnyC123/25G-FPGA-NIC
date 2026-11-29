@@ -23,6 +23,10 @@ package nic_regs_pkg;
   localparam int REG_RSS_CTRL_OFF       = 'h010;
   localparam int REG_RSS_KEY_OFF        = REG_RSS_CTRL_OFF + NIC_REGS_WORD_BYTES;
   localparam int REG_RETA_OFF           = REG_RSS_KEY_OFF + RSS_KEY_WORDS * NIC_REGS_WORD_BYTES;
+  localparam int REG_STATUS_OFF         = 'h080;
+  localparam int REG_RX_DROPS_OFF       = REG_STATUS_OFF + NIC_REGS_WORD_BYTES;
+
+  localparam int RX_DROPS_WORDS         = 3;
 
   typedef struct packed {
     logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0]         reta;
@@ -36,5 +40,24 @@ package nic_regs_pkg;
     rss_regs_t  regs;
     rss_words_t words;
   } rss_cfg_t;
+
+  typedef struct packed {
+    logic sfp_tx_fault;
+    logic sfp_los;
+    logic sfp_mod_def0;
+    logic qpll_lock;
+    logic gt_powergood;
+    logic tx_reset_done;
+    logic rx_reset_done;
+    logic rx_locked;
+  } nic_status_t;
+
+  typedef struct packed {
+    logic [NIC_REGS_DATA_W-1:0] pcs;
+    logic [NIC_REGS_DATA_W-1:0] crc;
+    logic [NIC_REGS_DATA_W-1:0] overflow;
+  } rx_drops_t;
+
+  typedef logic [RX_DROPS_WORDS-1:0][NIC_REGS_DATA_W-1:0] rx_drops_words_t;
 
 endpackage

@@ -58,6 +58,8 @@ module nic_regs_top
       .s_axil        (s_axil),
       .eth_clk       ({NIC_PORTS{eth_clk}}),
       .eth_rst       ({NIC_PORTS{eth_rst}}),
+      .status_i      ('0),
+      .rx_drops_i    ('0),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
       .reta_o        (reta)

@@ -43,7 +43,6 @@ module nic_top
 
   localparam int AXI_DATA_W = 256;
   localparam int GT_DATA_W  = 64;
-  localparam int DROP_W     = 32;
 
   axi_stream_if #(.DATA_W(AXI_DATA_W)) rx_axi_stream [NIC_PORTS] ();
   axi_stream_if #(.DATA_W(AXI_DATA_W)) tx_axi_stream [NIC_PORTS] ();
@@ -86,9 +85,11 @@ module nic_top
   logic [NIC_PORTS-1:0]                 rx_bitslip;
   logic [NIC_PORTS-1:0]                 rx_watchdog_rst;
 
-  logic [NIC_PORTS-1:0][DROP_W-1:0]     overflow_drops;
-  logic [NIC_PORTS-1:0][DROP_W-1:0]     crc_drops;
-  logic [NIC_PORTS-1:0][DROP_W-1:0]     pcs_drops;
+  rx_drops_t   [NIC_PORTS-1:0]          rx_drops;
+  nic_status_t [NIC_PORTS-1:0]          status;
+  logic [NIC_PORTS-1:0]                 sfp_mod_def0;
+  logic [NIC_PORTS-1:0]                 sfp_los;
+  logic [NIC_PORTS-1:0]                 sfp_tx_fault;
 
   logic [NIC_PORTS-1:0]                 rx_eth_rst;
   logic [NIC_PORTS-1:0]                 rx_axi_rst;
@@ -284,12 +285,18 @@ module nic_top
 
   assign axi_rst = !axi_aresetn;
 
+  assign sfp_mod_def0 = {sfp_2_mod_def_0, sfp_1_mod_def_0};
+  assign sfp_los      = {sfp_2_los, sfp_1_los};
+  assign sfp_tx_fault = {sfp_2_tx_fault, sfp_1_tx_fault};
+
   nic_regs nic_regs_inst (
       .axi_clk       (axi_aclk),
       .axi_rst       (axi_rst),
       .s_axil        (nic_axil),
       .eth_clk       (rx_usrclk),
       .eth_rst       (cfg_eth_rst),
+      .status_i      (status),
+      .rx_drops_i    (rx_drops),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
       .reta_o        (reta)
@@ -363,13 +370,26 @@ module nic_top
         .rx_reset_o     (rx_watchdog_rst[p])
     );
 
+    always_comb begin
+      status[p] = '{
+          sfp_tx_fault : sfp_tx_fault[p],
+          sfp_los      : sfp_los[p],
+          sfp_mod_def0 : sfp_mod_def0[p],
+          qpll_lock    : qpll0_lock,
+          gt_powergood : gt_powergood[p],
+          tx_reset_done: tx_reset_done[p],
+          rx_reset_done: rx_reset_done[p],
+          rx_locked    : rx_locked[p]
+      };
+    end
+
     rx_top #(
         .DIN_W       (GT_DATA_W),
         .GOOD_COUNT  (64),
         .BAD_COUNT   (8),
         .BITSLIP_WAIT(256),
         .FIFO_DEPTH  (2048),
-        .DROP_COUNT_W(DROP_W)
+        .DROP_COUNT_W(NIC_REGS_DATA_W)
     ) rx_top_inst (
         .eth_clk         (rx_usrclk[p]),
         .eth_rst         (rx_eth_rst[p]),
@@ -382,9 +402,9 @@ module nic_top
         .reta_i          (reta[p]),
         .locked_o        (rx_locked[p]),
         .bitslip_o       (rx_bitslip[p]),
-        .overflow_drops_o(overflow_drops[p]),
-        .crc_drops_o     (crc_drops[p]),
-        .pcs_drops_o     (pcs_drops[p]),
+        .overflow_drops_o(rx_drops[p].overflow),
+        .crc_drops_o     (rx_drops[p].crc),
+        .pcs_drops_o     (rx_drops[p].pcs),
         .pcs_stream_o    (),
         .crc_drop_o      (),
         .fifo_cancel_o   (),

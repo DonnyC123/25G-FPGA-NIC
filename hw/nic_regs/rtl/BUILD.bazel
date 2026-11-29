@@ -8,6 +8,7 @@ verilog_library(
         "//hw/common/pkg:nic_regs_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/rtl_utils:handshake_cdc",
+        "//hw/rtl_utils:shift_reg",
         "//hw/rtl_utils/if:axi4_lite_if",
     ],
 )

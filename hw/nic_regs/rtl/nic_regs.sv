@@ -8,15 +8,20 @@ module nic_regs
 
   input  logic              [NIC_PORTS-1:0]                                 eth_clk,
   input  logic              [NIC_PORTS-1:0]                                 eth_rst,
+  input  nic_status_t       [NIC_PORTS-1:0]                                 status_i,
+  input  rx_drops_t         [NIC_PORTS-1:0]                                 rx_drops_i,
   output logic              [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key_o,
   output logic              [NIC_PORTS-1:0]                                 udp_ports_en_o,
   output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o
 );
 
-  localparam int                        SLOT_W      = $clog2(RSS_REGS_WORDS);
+  localparam int                        SLOT_W       = $clog2(RSS_REGS_WORDS);
+  localparam int                        DROPS_SLOT_W = $clog2(RX_DROPS_WORDS);
 
-  localparam logic [NIC_REGS_IDX_W-1:0] VERSION_IDX = NIC_REGS_IDX_W'(REG_VERSION_OFF / NIC_REGS_WORD_BYTES);
-  localparam logic [NIC_REGS_IDX_W-1:0] RSS_IDX     = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] VERSION_IDX  = NIC_REGS_IDX_W'(REG_VERSION_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] RSS_IDX      = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] STATUS_IDX   = NIC_REGS_IDX_W'(REG_STATUS_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] DROPS_IDX    = NIC_REGS_IDX_W'(REG_RX_DROPS_OFF / NIC_REGS_WORD_BYTES);
 
   localparam logic [1:0]                RESP_OKAY   = 2'b00;
 
@@ -38,6 +43,8 @@ module nic_regs
   logic      [NIC_REGS_IDX_W-1:0]      rd_slot;
   logic                                wr_rss;
   logic                                rd_rss;
+  logic      [NIC_REGS_IDX_W-1:0]      rd_drops_slot;
+  logic                                rd_drops;
   logic                                wr_fire;
   logic                                rd_fire;
   logic      [NIC_REGS_DATA_W-1:0]     wr_data;
@@ -49,6 +56,12 @@ module nic_regs
   logic      [NIC_PORTS-1:0]           dirty_q;
   logic      [NIC_PORTS-1:0]           handshake_ready;
   logic      [NIC_PORTS-1:0]           send;
+
+  nic_status_t     [NIC_PORTS-1:0]     status_axi;
+  rx_drops_t       [NIC_PORTS-1:0]     drops_axi;
+  logic            [NIC_PORTS-1:0]     drops_valid;
+  rx_drops_words_t [NIC_PORTS-1:0]     drops_d;
+  rx_drops_words_t [NIC_PORTS-1:0]     drops_q;
 
   logic                                bvalid_d;
   logic                                bvalid_q;
@@ -70,6 +83,8 @@ module nic_regs
     rd_slot    = rd_idx - RSS_IDX;
     wr_rss     = wr_port_ok && wr_slot < NIC_REGS_IDX_W'(RSS_REGS_WORDS);
     rd_rss     = rd_port_ok && rd_slot < NIC_REGS_IDX_W'(RSS_REGS_WORDS);
+    rd_drops_slot = rd_idx - DROPS_IDX;
+    rd_drops      = rd_port_ok && rd_drops_slot < NIC_REGS_IDX_W'(RX_DROPS_WORDS);
     wr_fire    = s_axil.awvalid && s_axil.wvalid && !bvalid_q;
     rd_fire    = s_axil.arvalid && !rvalid_q;
     send       = dirty_q & handshake_ready;
@@ -88,11 +103,24 @@ module nic_regs
     if (rd_rss) begin
       rd_data = cfg_q[rd_port].words[rd_slot[SLOT_W-1:0]];
     end
+    if (rd_port_ok && rd_idx == STATUS_IDX) begin
+      rd_data = NIC_REGS_DATA_W'(status_axi[rd_port]);
+    end
+    if (rd_drops) begin
+      rd_data = drops_q[rd_port][rd_drops_slot[DROPS_SLOT_W-1:0]];
+    end
   end
 
   always_comb begin
     cfg_d   = cfg_q;
     dirty_d = dirty_q & ~send;
+    drops_d = drops_q;
+
+    for (int p = 0; p < NIC_PORTS; p++) begin
+      if (drops_valid[p]) begin
+        drops_d[p] = drops_axi[p];
+      end
+    end
 
     if (wr_fire && wr_rss) begin
       cfg_d[wr_port].words[wr_slot[SLOT_W-1:0]] = wr_data;
@@ -127,11 +155,13 @@ module nic_regs
         cfg_q[p].regs <= RESET_REGS;
       end
       dirty_q  <= '1;
+      drops_q  <= '0;
       bvalid_q <= 1'b0;
       rvalid_q <= 1'b0;
     end else begin
       cfg_q    <= cfg_d;
       dirty_q  <= dirty_d;
+      drops_q  <= drops_d;
       bvalid_q <= bvalid_d;
       rvalid_q <= rvalid_d;
     end
@@ -146,6 +176,34 @@ module nic_regs
     logic      apply;
     rss_regs_t eth_regs_d;
     rss_regs_t eth_regs_q;
+    logic      [$bits(nic_status_t)-1:0] status_sync [2];
+
+    shift_reg #(
+        .DATA_W    ($bits(nic_status_t)),
+        .PIPE_DEPTH(2),
+        .RST_EN    (0)
+    ) status_sync_inst (
+        .clk   (axi_clk),
+        .rst   (1'b0),
+        .data_i(status_i[p]),
+        .data_o(status_sync)
+    );
+
+    assign status_axi[p] = status_sync[1];
+
+    handshake_cdc #(
+        .DATA_W($bits(rx_drops_t))
+    ) drops_handshake_cdc_inst (
+        .src_clk    (eth_clk[p]),
+        .src_rst    (eth_rst[p]),
+        .src_data_i (rx_drops_i[p]),
+        .src_valid_i(1'b1),
+        .src_ready_o(),
+        .dst_clk    (axi_clk),
+        .dst_rst    (axi_rst),
+        .dst_data_o (drops_axi[p]),
+        .dst_valid_o(drops_valid[p])
+    );
 
     handshake_cdc #(
         .DATA_W($bits(rss_regs_t))
