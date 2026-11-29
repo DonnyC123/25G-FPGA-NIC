@@ -51,8 +51,11 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define SGDMA_TIMEOUT	   50
 #define XDMA_CREDIT_MAX	   1023
 #define XDMA_WB_COUNT_MASK 0xFFFFFF
-#define TX_FEATURES	   (NETIF_F_HW_CSUM | NETIF_F_SG)
+#define TX_FEATURES	   (NETIF_F_HW_CSUM | NETIF_F_SG | NETIF_F_TSO)
+#define TSO_MIN_MSS	   64
+#define TSO_MAX_HDR_LEN	   128
 #define ETH_TX_META_CSUM   BIT(0)
+#define ETH_TX_META_TSO	   BIT(1)
 
 #define ETH_RX_HASH_NONE 0
 #define ETH_RX_HASH_L3	 1
@@ -75,7 +78,18 @@ struct eth_tx_meta {
 	__le16 csum_start;
 	__le16 csum_offset;
 	__le16 frame_len;
-	u8 rsvd[24];
+	// TSO only
+	__le16 mss;
+	u8 hdr_len;
+	u8 l3_pos;
+	__le16 ip_id;
+	__le16 ip_csum_base;
+	__le32 tcp_seq;
+	u8 tcp_flags;
+	u8 rsvd1;
+	// Pseudo-header sum without the length
+	__le16 tcp_csum_seed;
+	u8 rsvd[8];
 } __packed;
 
 static_assert(sizeof(struct eth_tx_meta) == 32);

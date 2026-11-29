@@ -2,6 +2,11 @@
 
 #include <linux/if_ether.h>
 #include <linux/etherdevice.h>
+#include <linux/if_vlan.h>
+
+#include <net/checksum.h>
+#include <net/ip.h>
+#include <net/tcp.h>
 
 #include "eth_mod.h"
 
@@ -95,6 +100,31 @@ static void tx_unmap_desc(struct xdma_tx_ring* tx_ring, struct xdma_tx_buffer_in
 	memset(bi, 0, sizeof(*bi));
 }
 
+// Folded ones-sum as the big-endian number the hw adds to
+static u16 tso_be_sum(__wsum sum) {
+	return be16_to_cpu((__force __be16)(u16)~csum_fold(sum));
+}
+
+static void tx_fill_tso_meta(struct eth_tx_meta* meta, const struct sk_buff* skb) {
+	const struct tcphdr* th = tcp_hdr(skb);
+	const struct iphdr* iph = ip_hdr(skb);
+
+	// The hw adds each segment's tot_len and id, so leave them and the check out
+	__wsum ip_sum = csum_partial(iph, ip_hdrlen(skb), 0);
+	ip_sum = csum_sub(ip_sum, csum_partial(&iph->tot_len, sizeof(iph->tot_len) + sizeof(iph->id), 0));
+	ip_sum = csum_sub(ip_sum, csum_partial(&iph->check, sizeof(iph->check), 0));
+
+	meta->flags |= ETH_TX_META_TSO;
+	meta->mss = cpu_to_le16(skb_shinfo(skb)->gso_size);
+	meta->hdr_len = skb_tcp_all_headers(skb);
+	meta->l3_pos = skb_network_offset(skb);
+	meta->ip_id = cpu_to_le16(ntohs(iph->id));
+	meta->ip_csum_base = cpu_to_le16(tso_be_sum(ip_sum));
+	meta->tcp_seq = cpu_to_le32(ntohl(th->seq));
+	meta->tcp_flags = tcp_flag_byte(th);
+	meta->tcp_csum_seed = cpu_to_le16(tso_be_sum(csum_tcpudp_nofold(iph->saddr, iph->daddr, 0, IPPROTO_TCP, 0)));
+}
+
 static void tx_fill_meta(struct xdma_tx_ring* tx_ring, u32 idx, const struct sk_buff* skb) {
 	struct eth_tx_meta* meta = &tx_ring->meta_virt[idx];
 
@@ -105,6 +135,8 @@ static void tx_fill_meta(struct xdma_tx_ring* tx_ring, u32 idx, const struct sk_
 		meta->csum_offset = cpu_to_le16(skb->csum_offset);
 	}
 	meta->frame_len = cpu_to_le16(skb->len);
+	if (skb_is_gso(skb))
+		tx_fill_tso_meta(meta, skb);
 
 	tx_ring->sw_ring[idx].is_meta = true;
 	tx_xdma_desc_set(tx_ring->hw_desc_ring_virt + idx, tx_ring->meta_phys + (dma_addr_t)idx * sizeof(*meta),
@@ -334,6 +366,8 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	}
 
 	len = skb->len;
+	// Read before mapping: once the device has the skb, NAPI may free it
+	u32 segs = skb_is_gso(skb) ? skb_shinfo(skb)->gso_segs : 1;
 
 	nr_desc = tx_map_skb(tx_ring, skb);
 	if (unlikely(nr_desc < 0)) {
@@ -351,7 +385,7 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 		tx_kick(tx_ring);
 
 	netif_trans_update(net_dev);
-	stats->tx_packets++;
+	stats->tx_packets += segs;
 	stats->tx_bytes += len;
 
 	return NETDEV_TX_OK;
@@ -439,6 +473,20 @@ static int eth_close(struct net_device* net_dev) {
 	return 0;
 }
 
+// The hw segments IPv4/TCP only, within these mss and header limits
+static netdev_features_t eth_features_check(struct sk_buff* skb, struct net_device* net_dev,
+					    netdev_features_t features) {
+	features = vlan_features_check(skb, features);
+	if (!skb_is_gso(skb))
+		return features;
+
+	if (vlan_get_protocol(skb) != htons(ETH_P_IP) || skb_shinfo(skb)->gso_size < TSO_MIN_MSS ||
+	    skb_tcp_all_headers(skb) > TSO_MAX_HDR_LEN)
+		features &= ~NETIF_F_GSO_MASK;
+
+	return features;
+}
+
 // RX buffers are sized from the MTU at open, so a running interface is reopened
 static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
 	if (!netif_running(net_dev)) {
@@ -456,4 +504,5 @@ const struct net_device_ops netdev_ops = {
 	.ndo_stop = eth_close,
 	.ndo_start_xmit = eth_xmit_frame,
 	.ndo_change_mtu = eth_change_mtu,
+	.ndo_features_check = eth_features_check,
 };
