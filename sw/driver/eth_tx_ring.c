@@ -2,6 +2,16 @@
 
 #include "eth_mod.h"
 
+static u32 tx_next_adj(const struct xdma_tx_ring* tx_ring, u32 next_idx) {
+	dma_addr_t next_phys = tx_ring->hw_desc_ring_phys + (dma_addr_t)next_idx * sizeof(*tx_ring->hw_desc_ring_virt);
+	u32 remaining = tx_ring->count - next_idx;
+	if (remaining <= 1)
+		return 0;
+
+	u32 block_idx = ((PCI_DMA_L(next_phys) & (XDMA_PAGE_SIZE - 1)) >> 5) % XDMA_MAX_ADJ_BLOCK_SIZE;
+	return min_t(u32, XDMA_MAX_ADJ_BLOCK_SIZE - block_idx - 1, remaining - 1);
+}
+
 static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	struct xdma_engine* engine = tx_ring->h2c_engine;
 	if (!engine) {
@@ -9,7 +19,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 		return -EINVAL;
 	}
 
-	// Wire descriptors as a circular ring (control=0; credit mode gates fetch)
+	// Wire descriptors as a circular ring (no magic yet; credit mode gates fetch)
 	for (u32 i = 0; i < tx_ring->count; i++) {
 		u32 next_idx = (i + 1) % tx_ring->count;
 		dma_addr_t next_phys =
@@ -17,7 +27,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 
 		tx_ring->hw_desc_ring_virt[i].next_lo = cpu_to_le32(PCI_DMA_L(next_phys));
 		tx_ring->hw_desc_ring_virt[i].next_hi = cpu_to_le32(PCI_DMA_H(next_phys));
-		tx_ring->hw_desc_ring_virt[i].control = 0;
+		tx_ring->hw_desc_ring_virt[i].control = cpu_to_le32(tx_next_adj(tx_ring, next_idx) << XDMA_DESC_ADJ_SHIFT);
 	}
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
@@ -44,9 +54,10 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_hi)\n", w, (void*)&sgdma->first_desc_hi);
 	write_register(w, &sgdma->first_desc_hi, (unsigned long)&sgdma->first_desc_hi - (unsigned long)sgdma);
 
-	// No pre-fetch: engine fetches one descriptor at a time via next pointers
-	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", 0, (void*)&sgdma->first_desc_adjacent);
-	write_register(0, &sgdma->first_desc_adjacent,
+	// Let the engine fetch a block of adjacent descriptors per read
+	w = tx_next_adj(tx_ring, 0);
+	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", w, (void*)&sgdma->first_desc_adjacent);
+	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
 	w = read_register(&engine->regs->status);
@@ -56,7 +67,8 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 
 void tx_xdma_desc_set(struct xdma_desc* hw_desc_ring_virt, dma_addr_t dma, int len, bool eop) {
 	// Magic required by hardware; EOP asserts tlast; COMPLETED is set per batch in tx_kick
-	hw_desc_ring_virt->control = cpu_to_le32(DESC_MAGIC | (eop ? XDMA_DESC_EOP : 0));
+	u32 adj = le32_to_cpu(hw_desc_ring_virt->control) & XDMA_DESC_ADJ_MASK;
+	hw_desc_ring_virt->control = cpu_to_le32(DESC_MAGIC | adj | (eop ? XDMA_DESC_EOP : 0));
 	hw_desc_ring_virt->bytes = cpu_to_le32(len);
 
 	hw_desc_ring_virt->src_addr_lo = cpu_to_le32(PCI_DMA_L(dma));
