@@ -45,6 +45,8 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define RX_BUFFER_LEN	   2048
 #define RX_HEADROOM	   NET_SKB_PAD
 #define TX_DESC_NEEDED	   (MAX_SKB_FRAGS + 2)
+#define TX_RING_SIZE	   1024
+#define TX_RING_MASK	   (TX_RING_SIZE - 1)
 #define SGDMA_TIMEOUT	   50
 #define XDMA_CREDIT_MAX	   1023
 #define XDMA_WB_COUNT_MASK 0xFFFFFF
@@ -153,10 +155,7 @@ struct xdma_tx_ring {
 	struct eth_tx_meta* meta_virt;
 	dma_addr_t meta_phys;
 
-	// Total number of descriptors in the ring (e.g., 256).
-	u32 count;
-
-	// producer/consumer indices
+	// producer/consumer indices; xmit only writes driver_pi, NAPI only writes driver_ci
 	// Index to place transfer packet from CPU
 	u32 driver_pi;
 	// Index of packet owned by device for transfer
@@ -167,9 +166,6 @@ struct xdma_tx_ring {
 
 	// Descriptors filled but not yet granted to the engine as credits
 	u32 pending_desc;
-
-	// Lock needed to protect queue when multiple cpus try to transmit packets
-	spinlock_t lock;
 
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* h2c_engine;

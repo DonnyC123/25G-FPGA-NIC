@@ -83,7 +83,7 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 }
 
 static u32 tx_free_slots(const struct xdma_tx_ring* tx_ring) {
-	return (tx_ring->driver_ci + tx_ring->count - tx_ring->driver_pi - 1) % tx_ring->count;
+	return (smp_load_acquire(&tx_ring->driver_ci) - READ_ONCE(tx_ring->driver_pi) - 1) & TX_RING_MASK;
 }
 
 static void tx_unmap_desc(struct xdma_tx_ring* tx_ring, struct xdma_tx_buffer_info* bi) {
@@ -131,7 +131,7 @@ static int tx_map_skb(struct xdma_tx_ring* tx_ring, struct sk_buff* skb) {
 	int used = 0;
 
 	tx_fill_meta(tx_ring, idx, skb);
-	idx = (idx + 1) % tx_ring->count;
+	idx = (idx + 1) & TX_RING_MASK;
 	used++;
 
 	if (headlen) {
@@ -140,7 +140,7 @@ static int tx_map_skb(struct xdma_tx_ring* tx_ring, struct sk_buff* skb) {
 			return -ENOMEM;
 
 		tx_fill_desc(tx_ring, idx, dma, headlen, false, !nr_frags);
-		idx = (idx + 1) % tx_ring->count;
+		idx = (idx + 1) & TX_RING_MASK;
 		used++;
 	}
 
@@ -153,18 +153,18 @@ static int tx_map_skb(struct xdma_tx_ring* tx_ring, struct sk_buff* skb) {
 			goto err_unmap;
 
 		tx_fill_desc(tx_ring, idx, dma, frag_len, true, i == nr_frags - 1);
-		idx = (idx + 1) % tx_ring->count;
+		idx = (idx + 1) & TX_RING_MASK;
 		used++;
 	}
 
-	idx = (idx + tx_ring->count - 1) % tx_ring->count;
+	idx = (idx - 1) & TX_RING_MASK;
 	tx_ring->sw_ring[idx].skb = skb;
 
 	return used;
 
 err_unmap:
 	while (used--) {
-		idx = (idx + tx_ring->count - 1) % tx_ring->count;
+		idx = (idx - 1) & TX_RING_MASK;
 		tx_unmap_desc(tx_ring, &tx_ring->sw_ring[idx]);
 	}
 	return -ENOMEM;
@@ -177,15 +177,13 @@ static u32 tx_new_completions(const struct xdma_tx_ring* tx_ring) {
 }
 
 static int tx_clean_skb(struct xdma_tx_ring* tx_ring, int budget) {
-	u32* ci = &tx_ring->driver_ci;
+	u32 newly_completed = tx_new_completions(tx_ring);
+	u32 ci = tx_ring->driver_ci;
 	int packets_processed = 0;
 	u32 descs_processed = 0;
-	u32 newly_completed;
 
-	spin_lock_bh(&tx_ring->lock);
-	newly_completed = tx_new_completions(tx_ring);
 	while (descs_processed < newly_completed && packets_processed < budget) {
-		struct xdma_tx_buffer_info* bi = &tx_ring->sw_ring[*ci];
+		struct xdma_tx_buffer_info* bi = &tx_ring->sw_ring[ci];
 		struct sk_buff* skb = bi->skb;
 
 		tx_unmap_desc(tx_ring, bi);
@@ -195,11 +193,13 @@ static int tx_clean_skb(struct xdma_tx_ring* tx_ring, int budget) {
 			packets_processed++;
 		}
 
-		*ci = (*ci + 1) % tx_ring->count;
+		ci = (ci + 1) & TX_RING_MASK;
 		descs_processed++;
 	}
 	tx_ring->last_hw_completed = (tx_ring->last_hw_completed + descs_processed) & XDMA_WB_COUNT_MASK;
-	spin_unlock_bh(&tx_ring->lock);
+
+	// Slots are released only after their buffers are unmapped and freed
+	smp_store_release(&tx_ring->driver_ci, ci);
 	return packets_processed;
 }
 
@@ -263,8 +263,12 @@ int tx_napi_poll(struct napi_struct* napi, int weight) {
 
 	packets_processed = tx_clean_skb(tx_ring, weight);
 
-	if (netif_queue_stopped(tx_ring->net_dev) && tx_free_slots(tx_ring) >= TX_DESC_NEEDED)
-		netif_wake_queue(tx_ring->net_dev);
+	if (packets_processed && tx_free_slots(tx_ring) >= TX_DESC_NEEDED) {
+		// Pairs with the barrier in tx_maybe_stop: publish driver_ci before checking the stop
+		smp_mb();
+		if (netif_queue_stopped(tx_ring->net_dev))
+			netif_wake_queue(tx_ring->net_dev);
+	}
 
 	if (packets_processed < weight && napi_complete_done(napi, packets_processed)) {
 		write_register(XDMA_CTRL_IE_DESC_COMPLETED, &regs->interrupt_enable_mask_w1s,
@@ -282,7 +286,7 @@ static void tx_kick(struct xdma_tx_ring* tx_ring) {
 	if (!tx_ring->pending_desc)
 		return;
 
-	struct xdma_desc* last = tx_ring->hw_desc_ring_virt + (tx_ring->driver_pi + tx_ring->count - 1) % tx_ring->count;
+	struct xdma_desc* last = tx_ring->hw_desc_ring_virt + ((tx_ring->driver_pi - 1) & TX_RING_MASK);
 	last->control |= cpu_to_le32(XDMA_DESC_COMPLETED);
 
 	// Ensure the descriptors are visible to the device before granting credit
@@ -292,6 +296,22 @@ static void tx_kick(struct xdma_tx_ring* tx_ring) {
 	write_register(cpu_to_le32(tx_ring->pending_desc), &sgdma->credits,
 		       (unsigned long)&sgdma->credits - (unsigned long)sgdma);
 	tx_ring->pending_desc = 0;
+}
+
+static int tx_maybe_stop(struct xdma_tx_ring* tx_ring, u32 needed) {
+	if (likely(tx_free_slots(tx_ring) >= needed))
+		return 0;
+
+	netif_stop_queue(tx_ring->net_dev);
+
+	// Pairs with the barrier in tx_napi_poll: re-read driver_ci after stopping
+	smp_mb();
+
+	if (likely(tx_free_slots(tx_ring) < needed))
+		return -EBUSY;
+
+	netif_start_queue(tx_ring->net_dev);
+	return 0;
 }
 
 static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_dev) {
@@ -308,12 +328,8 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 		}
 	}
 
-	spin_lock_bh(&tx_ring->lock);
-
-	if (unlikely(tx_free_slots(tx_ring) < skb_shinfo(skb)->nr_frags + 2)) {
-		netif_stop_queue(net_dev);
+	if (unlikely(tx_maybe_stop(tx_ring, skb_shinfo(skb)->nr_frags + 2))) {
 		tx_kick(tx_ring);
-		spin_unlock_bh(&tx_ring->lock);
 		return NETDEV_TX_BUSY;
 	}
 
@@ -322,21 +338,17 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	nr_desc = tx_map_skb(tx_ring, skb);
 	if (unlikely(nr_desc < 0)) {
 		tx_kick(tx_ring);
-		spin_unlock_bh(&tx_ring->lock);
 		stats->tx_dropped++;
 		dev_kfree_skb_any(skb);
 		return NETDEV_TX_OK;
 	}
 
-	tx_ring->driver_pi = (tx_ring->driver_pi + nr_desc) % tx_ring->count;
+	WRITE_ONCE(tx_ring->driver_pi, (tx_ring->driver_pi + nr_desc) & TX_RING_MASK);
 	tx_ring->pending_desc += nr_desc;
-	if (unlikely(tx_free_slots(tx_ring) < TX_DESC_NEEDED))
-		netif_stop_queue(net_dev);
+	tx_maybe_stop(tx_ring, TX_DESC_NEEDED);
 
 	if (!netdev_xmit_more() || netif_queue_stopped(net_dev))
 		tx_kick(tx_ring);
-
-	spin_unlock_bh(&tx_ring->lock);
 
 	netif_trans_update(net_dev);
 	stats->tx_packets++;
@@ -395,7 +407,6 @@ static int eth_close(struct net_device* net_dev) {
 		free_irq(tx_ring->h2c_engine->msix_irq_line, xndev);
 		napi_disable(&tx_ring->napi);
 
-		spin_lock_bh(&tx_ring->lock);
 		u32 ci = tx_ring->driver_ci;
 		u32 pi = tx_ring->driver_pi;
 		while (ci != pi) {
@@ -405,14 +416,14 @@ static int eth_close(struct net_device* net_dev) {
 			tx_unmap_desc(tx_ring, bi);
 			if (skb)
 				dev_kfree_skb_any(skb);
-			ci = (ci + 1) % tx_ring->count;
+			ci = (ci + 1) & TX_RING_MASK;
 		}
-		memset(tx_ring->hw_desc_ring_virt, 0, sizeof(*tx_ring->hw_desc_ring_virt) * tx_ring->count);
-		memset(tx_ring->sw_ring, 0, sizeof(*tx_ring->sw_ring) * tx_ring->count);
+		memset(tx_ring->hw_desc_ring_virt, 0, sizeof(*tx_ring->hw_desc_ring_virt) * TX_RING_SIZE);
+		memset(tx_ring->sw_ring, 0, sizeof(*tx_ring->sw_ring) * TX_RING_SIZE);
 		tx_ring->driver_pi = 0;
 		tx_ring->driver_ci = 0;
 		tx_ring->last_hw_completed = 0;
-		spin_unlock_bh(&tx_ring->lock);
+		tx_ring->pending_desc = 0;
 	}
 
 	if (rx_ring && rx_ring->c2h_engine) {

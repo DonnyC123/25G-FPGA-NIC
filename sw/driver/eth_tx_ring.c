@@ -10,14 +10,14 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	}
 
 	// Wire descriptors as a circular ring (no magic yet; credit mode gates fetch)
-	for (u32 i = 0; i < tx_ring->count; i++) {
-		u32 next_idx = (i + 1) % tx_ring->count;
+	for (u32 i = 0; i < TX_RING_SIZE; i++) {
+		u32 next_idx = (i + 1) & TX_RING_MASK;
 		dma_addr_t next_phys =
 			tx_ring->hw_desc_ring_phys + (dma_addr_t)next_idx * sizeof(*tx_ring->hw_desc_ring_virt);
 
 		tx_ring->hw_desc_ring_virt[i].next_lo = cpu_to_le32(PCI_DMA_L(next_phys));
 		tx_ring->hw_desc_ring_virt[i].next_hi = cpu_to_le32(PCI_DMA_H(next_phys));
-		u32 adj = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, tx_ring->count, next_idx);
+		u32 adj = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, TX_RING_SIZE, next_idx);
 		tx_ring->hw_desc_ring_virt[i].control = cpu_to_le32(adj << XDMA_DESC_ADJ_SHIFT);
 	}
 	tx_ring->last_hw_completed = 0;
@@ -46,7 +46,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	write_register(w, &sgdma->first_desc_hi, (unsigned long)&sgdma->first_desc_hi - (unsigned long)sgdma);
 
 	// Let the engine fetch a block of adjacent descriptors per read
-	w = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, tx_ring->count, 0);
+	w = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, TX_RING_SIZE, 0);
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", w, (void*)&sgdma->first_desc_adjacent);
 	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
@@ -144,14 +144,10 @@ int tx_ring_init(struct net_device_priv* xndev) {
 	tx_ring->dev = &xdev->pdev->dev;
 	tx_ring->net_dev = xndev->net_dev;
 
-	tx_ring->count = h2c_engine->desc_max;
-
 	tx_ring->driver_pi = 0;
 	tx_ring->driver_ci = 0;
 
-	spin_lock_init(&tx_ring->lock);
-
-	hw_desc_ring_size = sizeof(*tx_ring->hw_desc_ring_virt) * tx_ring->count;
+	hw_desc_ring_size = sizeof(*tx_ring->hw_desc_ring_virt) * TX_RING_SIZE;
 	tx_ring->hw_desc_ring_virt =
 		dma_alloc_coherent(tx_ring->dev, hw_desc_ring_size, &tx_ring->hw_desc_ring_phys, GFP_KERNEL);
 	if (!tx_ring->hw_desc_ring_virt) {
@@ -167,14 +163,14 @@ int tx_ring_init(struct net_device_priv* xndev) {
 		goto err_wb_compl;
 	}
 
-	sw_ring_size = sizeof(*tx_ring->sw_ring) * tx_ring->count;
+	sw_ring_size = sizeof(*tx_ring->sw_ring) * TX_RING_SIZE;
 	tx_ring->sw_ring = kzalloc(sw_ring_size, GFP_KERNEL);
 	if (!tx_ring->sw_ring) {
 		pr_err("Failed to allocate TX SW ring (size=%zu)\n", sw_ring_size);
 		goto err_sw_ring;
 	}
 
-	meta_size = sizeof(*tx_ring->meta_virt) * tx_ring->count;
+	meta_size = sizeof(*tx_ring->meta_virt) * TX_RING_SIZE;
 	tx_ring->meta_virt = dma_alloc_coherent(tx_ring->dev, meta_size, &tx_ring->meta_phys, GFP_KERNEL);
 	if (!tx_ring->meta_virt) {
 		pr_err("Failed to allocate TX metadata (size=%zu)\n", meta_size);
@@ -201,16 +197,14 @@ void tx_ring_free(struct net_device_priv* xndev) {
 	if (!tx_ring)
 		return;
 
-	struct xdma_engine* h2c_engine = tx_ring->h2c_engine;
-
 	netif_napi_del(&tx_ring->napi);
 
-	dma_free_coherent(tx_ring->dev, sizeof(*tx_ring->meta_virt) * tx_ring->count, tx_ring->meta_virt,
+	dma_free_coherent(tx_ring->dev, sizeof(*tx_ring->meta_virt) * TX_RING_SIZE, tx_ring->meta_virt,
 			  tx_ring->meta_phys);
 
 	kfree(tx_ring->sw_ring);
 
-	size_t hw_desc_ring_size = sizeof(*tx_ring->hw_desc_ring_virt) * h2c_engine->desc_max;
+	size_t hw_desc_ring_size = sizeof(*tx_ring->hw_desc_ring_virt) * TX_RING_SIZE;
 	dma_free_coherent(tx_ring->dev, hw_desc_ring_size, tx_ring->hw_desc_ring_virt, tx_ring->hw_desc_ring_phys);
 
 	size_t hw_wb_compl_size = sizeof(*tx_ring->hw_wb_compl_virt);
