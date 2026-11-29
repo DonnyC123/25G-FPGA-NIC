@@ -20,6 +20,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 		tx_ring->hw_desc_ring_virt[i].control = 0;
 	}
 	tx_ring->last_hw_completed = 0;
+	tx_ring->pending_desc = 0;
 
 	// The hw count resets to 0 when Run rises, so the writeback must match
 	tx_ring->hw_wb_compl_virt->completed_desc_count = 0;
@@ -54,8 +55,8 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 }
 
 void tx_xdma_desc_set(struct xdma_desc* hw_desc_ring_virt, dma_addr_t dma, int len, bool eop) {
-	// Magic required by hardware; EOP asserts tlast; COMPLETED requests IRQ
-	hw_desc_ring_virt->control = cpu_to_le32(DESC_MAGIC | (eop ? XDMA_DESC_EOP : 0) | XDMA_DESC_COMPLETED);
+	// Magic required by hardware; EOP asserts tlast; COMPLETED is set per batch in tx_kick
+	hw_desc_ring_virt->control = cpu_to_le32(DESC_MAGIC | (eop ? XDMA_DESC_EOP : 0));
 	hw_desc_ring_virt->bytes = cpu_to_le32(len);
 
 	hw_desc_ring_virt->src_addr_lo = cpu_to_le32(PCI_DMA_L(dma));

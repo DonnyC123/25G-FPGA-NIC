@@ -152,6 +152,9 @@ struct xdma_tx_ring {
 	// Keept track of previous descriptor completed count by hardware
 	u32 last_hw_completed;
 
+	// Descriptors filled but not yet granted to the engine as credits
+	u32 pending_desc;
+
 	// Lock needed to protect queue when multiple cpus try to transmit packets
 	spinlock_t lock;
 

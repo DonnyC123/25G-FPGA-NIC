@@ -282,6 +282,22 @@ int tx_napi_poll(struct napi_struct* napi, int weight) {
 	return packets_processed;
 }
 
+static void tx_kick(struct xdma_tx_ring* tx_ring) {
+	if (!tx_ring->pending_desc)
+		return;
+
+	struct xdma_desc* last = tx_ring->hw_desc_ring_virt + (tx_ring->driver_pi + tx_ring->count - 1) % tx_ring->count;
+	last->control |= cpu_to_le32(XDMA_DESC_COMPLETED);
+
+	// Ensure the descriptors are visible to the device before granting credit
+	dma_wmb();
+
+	struct engine_sgdma_regs* sgdma = tx_ring->h2c_engine->sgdma_regs;
+	write_register(cpu_to_le32(tx_ring->pending_desc), &sgdma->credits,
+		       (unsigned long)&sgdma->credits - (unsigned long)sgdma);
+	tx_ring->pending_desc = 0;
+}
+
 static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	struct net_device_stats* stats = &net_dev->stats;
@@ -300,6 +316,7 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 
 	if (unlikely(tx_free_slots(tx_ring) < skb_shinfo(skb)->nr_frags + 2)) {
 		netif_stop_queue(net_dev);
+		tx_kick(tx_ring);
 		spin_unlock_bh(&tx_ring->lock);
 		return NETDEV_TX_BUSY;
 	}
@@ -308,6 +325,7 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 
 	nr_desc = tx_map_skb(tx_ring, skb);
 	if (unlikely(nr_desc < 0)) {
+		tx_kick(tx_ring);
 		spin_unlock_bh(&tx_ring->lock);
 		stats->tx_dropped++;
 		dev_kfree_skb_any(skb);
@@ -315,14 +333,12 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	}
 
 	tx_ring->driver_pi = (tx_ring->driver_pi + nr_desc) % tx_ring->count;
+	tx_ring->pending_desc += nr_desc;
 	if (unlikely(tx_free_slots(tx_ring) < TX_DESC_NEEDED))
 		netif_stop_queue(net_dev);
 
-	// Ensure the descriptors are visible to the device before granting credit
-	dma_wmb();
-
-	struct engine_sgdma_regs* sgdma = tx_ring->h2c_engine->sgdma_regs;
-	write_register(cpu_to_le32(nr_desc), &sgdma->credits, (unsigned long)&sgdma->credits - (unsigned long)sgdma);
+	if (!netdev_xmit_more() || netif_queue_stopped(net_dev))
+		tx_kick(tx_ring);
 
 	spin_unlock_bh(&tx_ring->lock);
 
