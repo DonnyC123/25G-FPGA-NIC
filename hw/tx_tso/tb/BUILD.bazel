@@ -1,0 +1,38 @@
+load("@rules_cocotb//cocotb:cocotb_test.bzl", "cocotb_test")
+load("@rules_python//python:defs.bzl", "py_library")
+load("@rules_verilog//verilog:defs.bzl", "verilog_library")
+
+verilog_library(
+    name = "tx_tso_top",
+    srcs = ["tx_tso_top.sv"],
+    visibility = ["//tools:__pkg__"],
+    deps = [
+        "//hw/rtl_utils/if:axi_stream_if",
+        "//hw/tx_top/rtl:tx_pack",
+        "//hw/tx_tso/rtl:tx_tso",
+    ],
+)
+
+py_library(
+    name = "tso_tb",
+    srcs = [
+        "tso_model.py",
+        "tx_tso_test_base.py",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:parser_pkg_py",
+        "//hw/common/pkg:tx_meta_pkg_py",
+        "//hw/tb_utils",
+        "//hw/tb_utils/net",
+        "//hw/tx_csum/tb:csum_tb",
+        "//tools/cocotb",
+    ],
+)
+
+cocotb_test(
+    name = "tx_tso_test",
+    srcs = ["tx_tso_test.py"],
+    module = ":tx_tso_top",
+    deps = [":tso_tb"],
+)

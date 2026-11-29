@@ -26,6 +26,7 @@ verilog_library(
         "//hw/tx_csum/rtl:tx_meta",
         "//hw/tx_fifo/rtl:tx_fifo_ctrl",
         "//hw/tx_pcs/rtl:tx_pcs",
+        "//hw/tx_tso/rtl:tx_tso",
         ":tx_pack",
     ],
 )

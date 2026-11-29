@@ -22,6 +22,7 @@ py_library(
         "//hw/tb_utils",
         "//hw/tb_utils/net",
         "//hw/tx_csum/tb:csum_tb",
+        "//hw/tx_tso/tb:tso_tb",
         "//tools/cocotb",
     ],
 )

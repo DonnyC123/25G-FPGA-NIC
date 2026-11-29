@@ -388,7 +388,7 @@ module nic_top
         .GOOD_COUNT  (64),
         .BAD_COUNT   (8),
         .BITSLIP_WAIT(256),
-        .FIFO_DEPTH  (2048),
+        .FIFO_DEPTH  (4096),
         .DROP_COUNT_W(NIC_REGS_DATA_W)
     ) rx_top_inst (
         .eth_clk         (rx_usrclk[p]),
@@ -412,7 +412,7 @@ module nic_top
     );
 
     tx_top #(
-        .FIFO_DEPTH      (128),
+        .FIFO_DEPTH      (512),
         .SCRAMBLER_BYPASS(SCRAMBLER_BYPASS)
     ) tx_top_inst (
         .axi_clk    (axi_aclk),

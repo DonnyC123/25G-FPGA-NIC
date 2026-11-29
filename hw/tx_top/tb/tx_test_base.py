@@ -15,6 +15,7 @@ from hw.tb_utils.net.tx_frame_model import TxFrameModel
 from hw.tb_utils.random_utils import random_frame
 from hw.tb_utils.tb_common import initialize_tb, reset_dut
 from hw.tx_csum.tb.tx_offload_model import TxMeta, expected_offload
+from hw.tx_tso.tb.tso_model import TsoMeta, expected_wire_frames, super_frame, tso_meta
 
 CLK_PERIODS_PS = {"axi_clk": 4000, "eth_clk": 3102}
 DRAIN_CYCLES = 20_000
@@ -23,7 +24,10 @@ DRAIN_CYCLES = 20_000
 class TxTopModel(TxFrameModel):
     def process(self, data: bytes) -> None:
         frame = data[TX_META_BYTES:]
-        if frame:
+        tso = TsoMeta.unpack(data)
+        if tso is not None:
+            self.items.extend(expected_wire_frames(frame, tso))
+        elif frame:
             self.items.append(expected_offload(frame, TxMeta.unpack(data)))
 
 
@@ -53,6 +57,10 @@ class TxTestBase(
 
     async def send(self, frame: bytes, meta: TxMeta | None = None) -> None:
         await self.sequence.add_frame((meta or TxMeta(frame_len=len(frame))).pack() + frame)
+
+    async def send_tso(self, payload_len: int, mss: int, **kwargs) -> None:
+        frame, l3_pos = super_frame(payload_len, **kwargs)
+        await self.sequence.add_frame(tso_meta(frame, l3_pos, mss).pack() + frame)
 
     def random_frame(self, high: int) -> bytes:
         return random_frame(1, min(high, self.max_frame))

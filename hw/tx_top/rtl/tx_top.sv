@@ -21,6 +21,8 @@ module tx_top
   localparam int CSUM_FIFO_DEPTH = 2 * FIFO_DEPTH;
 
   axi_stream_if #(.DATA_W(s_axi.DATA_W)) pack_axi ();
+  axi_stream_if #(.DATA_W(s_axi.DATA_W)) tso_axi ();
+  axi_stream_if #(.DATA_W(s_axi.DATA_W)) seg_axi ();
   axi_stream_if #(.DATA_W(s_axi.DATA_W)) frame_axi ();
 
   tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) fifo_stream ();
@@ -45,10 +47,24 @@ module tx_top
       .m_axi(pack_axi)
   );
 
+  tx_tso tx_tso_inst (
+      .clk  (axi_clk),
+      .rst  (axi_rst),
+      .s_axi(pack_axi),
+      .m_axi(tso_axi)
+  );
+
+  tx_pack seg_pack_inst (
+      .clk  (axi_clk),
+      .rst  (axi_rst),
+      .s_axi(tso_axi),
+      .m_axi(seg_axi)
+  );
+
   tx_meta tx_meta_inst (
       .clk   (axi_clk),
       .rst   (axi_rst),
-      .s_axi (pack_axi),
+      .s_axi (seg_axi),
       .m_axi (frame_axi),
       .meta_o     (frame_meta),
       .csum_mask_o(frame_csum_mask)

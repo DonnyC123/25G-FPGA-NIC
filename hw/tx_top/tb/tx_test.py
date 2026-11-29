@@ -9,8 +9,11 @@ from hw.tb_utils.net.packets import pad
 from hw.tb_utils.random_utils import pick
 from hw.tx_csum.tb.tx_offload_model import TxMeta, linux_meta, seed
 from hw.tx_top.tb.tx_test_base import TxTestBase
+from hw.tx_tso.tb.tso_model import SACK_OPTS, TS_OPTS
 
 SLOW_AXI_PERIODS_PS = {"axi_clk": 8000, "eth_clk": 3102}
+MSS = 1448
+TSO_MIN_FIFO_FRAME = 1514
 
 
 class Action(Enum):
@@ -152,6 +155,20 @@ async def test_largest_frames(dut) -> None:
     tb = await TxTestBase.start(dut)
     for _ in range(8):
         await tb.send(random.randbytes(tb.max_frame))
+    await tb.finish()
+
+
+@cocotb.test()
+async def test_tso(dut) -> None:
+    tb = await TxTestBase.start(dut)
+    if tb.max_frame < TSO_MIN_FIFO_FRAME:
+        return
+    tb.sequence.gap_rate = 0.1
+    for vlan in (False, True):
+        for options in ([], TS_OPTS, SACK_OPTS):
+            await tb.send_tso(random.randint(MSS + 1, 8 * MSS), MSS, vlan=vlan, options=options)
+            await tb.send(tb.random_frame(300))
+    await tb.send_tso(45 * MSS, MSS, options=TS_OPTS)
     await tb.finish()
 
 
