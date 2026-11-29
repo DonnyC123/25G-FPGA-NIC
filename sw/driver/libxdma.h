@@ -681,6 +681,7 @@ void *xdma_netdev_open(const char *mname, struct pci_dev *pdev, int *user_max,
 		       int *h2c_channel_max, int *c2h_channel_max);
 
 void xdma_device_close(struct pci_dev *pdev, void *dev_hndl);
+void xdma_netdev_close(struct pci_dev *pdev, void *dev_hndl);
 
 void write_register(u32 value, void *iomem);
 u32 read_register(void *iomem);

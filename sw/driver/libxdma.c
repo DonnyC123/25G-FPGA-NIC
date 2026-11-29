@@ -4556,7 +4556,7 @@ free_xdev:
 	return NULL;
 }
 
-void xdma_device_close(struct pci_dev *pdev, void *dev_hndl)
+static void device_close(struct pci_dev *pdev, void *dev_hndl, bool netdev)
 {
 	struct xdma_dev *xdev = (struct xdma_dev *)dev_hndl;
 
@@ -4579,7 +4579,11 @@ void xdma_device_close(struct pci_dev *pdev, void *dev_hndl)
 	user_interrupts_disable(xdev, ~0);
 	read_interrupts(xdev);
 
-	irq_teardown(xdev);
+	// The netdev rings request and free their own IRQs
+	if (netdev)
+		prog_irq_msix_channel(xdev, 1);
+	else
+		irq_teardown(xdev);
 	disable_msi_msix(xdev, pdev);
 
 	remove_engines(xdev);
@@ -4598,6 +4602,16 @@ void xdma_device_close(struct pci_dev *pdev, void *dev_hndl)
 	xdev_list_remove(xdev);
 
 	kfree(xdev);
+}
+
+void xdma_device_close(struct pci_dev *pdev, void *dev_hndl)
+{
+	device_close(pdev, dev_hndl, false);
+}
+
+void xdma_netdev_close(struct pci_dev *pdev, void *dev_hndl)
+{
+	device_close(pdev, dev_hndl, true);
 }
 
 void xdma_device_offline(struct pci_dev *pdev, void *dev_hndl)
@@ -4998,3 +5012,4 @@ EXPORT_SYMBOL(xdma_device_close);
 EXPORT_SYMBOL(xdma_user_isr_enable);
 EXPORT_SYMBOL(xdev_find_by_pdev);
 EXPORT_SYMBOL(xdma_netdev_open);
+EXPORT_SYMBOL(xdma_netdev_close);

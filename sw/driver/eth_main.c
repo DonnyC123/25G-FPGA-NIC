@@ -285,8 +285,8 @@ static int probe_one(struct pci_dev* pdev, const struct pci_device_id* id) {
 err_ports:
 	eth_remove_ports(epdev);
 err_close:
-	pr_info("xdev 0x%p xdma_device_close.\n", hndl);
-	xdma_device_close(pdev, hndl);
+	pr_info("xdev 0x%p xdma_netdev_close.\n", hndl);
+	xdma_netdev_close(pdev, hndl);
 	xpdev_cnt--;
 err_free:
 	pr_err("pdev 0x%p, err %d.\n", pdev, rv);
@@ -301,7 +301,7 @@ static void remove_one(struct pci_dev* pdev) {
 
 	eth_remove_ports(epdev);
 
-	xdma_device_close(pdev, epdev->xdev);
+	xdma_netdev_close(pdev, epdev->xdev);
 	xpdev_cnt--;
 
 	pci_set_drvdata(pdev, NULL);
