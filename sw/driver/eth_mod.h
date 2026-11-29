@@ -47,6 +47,8 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define TX_DESC_NEEDED	   (MAX_SKB_FRAGS + 2)
 #define TX_RING_SIZE	   1024
 #define TX_RING_MASK	   (TX_RING_SIZE - 1)
+#define TX_KICK_DESC	   64
+#define TX_WAKE_THRESHOLD  (TX_RING_SIZE / 4)
 #define SGDMA_TIMEOUT	   50
 #define XDMA_CREDIT_MAX	   1023
 #define XDMA_WB_COUNT_MASK 0xFFFFFF

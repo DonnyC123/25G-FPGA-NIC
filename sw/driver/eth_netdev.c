@@ -263,7 +263,7 @@ int tx_napi_poll(struct napi_struct* napi, int weight) {
 
 	packets_processed = tx_clean_skb(tx_ring, weight);
 
-	if (packets_processed && tx_free_slots(tx_ring) >= TX_DESC_NEEDED) {
+	if (packets_processed && tx_free_slots(tx_ring) >= TX_WAKE_THRESHOLD) {
 		// Pairs with the barrier in tx_maybe_stop: publish driver_ci before checking the stop
 		smp_mb();
 		if (netif_queue_stopped(tx_ring->net_dev))
@@ -347,7 +347,8 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	tx_ring->pending_desc += nr_desc;
 	tx_maybe_stop(tx_ring, TX_DESC_NEEDED);
 
-	if (!netdev_xmit_more() || netif_queue_stopped(net_dev))
+	// Cap the batch so completions, and the skb frees TCP waits on, keep flowing
+	if (!netdev_xmit_more() || netif_queue_stopped(net_dev) || tx_ring->pending_desc >= TX_KICK_DESC)
 		tx_kick(tx_ring);
 
 	netif_trans_update(net_dev);
