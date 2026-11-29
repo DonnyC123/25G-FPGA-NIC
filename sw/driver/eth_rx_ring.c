@@ -118,8 +118,8 @@ int stop_rx_sgdma(struct xdma_rx_ring* rx_ring) {
 	return 0;
 }
 
-int rx_ring_init(struct net_device_priv* xndev) {
-	struct xdma_engine* c2h_engine = &xndev->xdev->engine_c2h[xndev->port];
+int rx_ring_init(struct net_device_priv* xndev, u16 queue) {
+	struct xdma_engine* c2h_engine = &xndev->xdev->engine_c2h[xndev->rx_chans[queue]];
 	struct xdma_dev* xdev = xndev->xdev;
 	size_t hw_desc_ring_size;
 	size_t hw_res_ring_size;
@@ -131,8 +131,9 @@ int rx_ring_init(struct net_device_priv* xndev) {
 		return -ENOMEM;
 	}
 
-	xndev->rx_ring = rx_ring;
 	rx_ring->c2h_engine = c2h_engine;
+	rx_ring->queue = queue;
+	rx_ring->stats = &xndev->rx_stats[queue];
 
 	rx_ring->count = c2h_engine->desc_max;
 	rx_ring->dev = &xdev->pdev->dev;
@@ -165,6 +166,7 @@ int rx_ring_init(struct net_device_priv* xndev) {
 
 	netif_napi_add(rx_ring->net_dev, &rx_ring->napi, rx_napi_poll);
 
+	xndev->rx_rings[queue] = rx_ring;
 	return 0;
 
 err_sw_ring:
@@ -176,8 +178,7 @@ err_hw_desc_ring:
 	return -ENOMEM;
 }
 
-void rx_ring_free(struct net_device_priv* xndev) {
-	struct xdma_rx_ring* rx_ring = xndev->rx_ring;
+void rx_ring_free(struct xdma_rx_ring* rx_ring) {
 	if (!rx_ring)
 		return;
 
@@ -194,7 +195,6 @@ void rx_ring_free(struct net_device_priv* xndev) {
 	dma_free_coherent(rx_ring->dev, hw_desc_ring_size, rx_ring->hw_desc_ring_virt, rx_ring->hw_desc_ring_phys);
 
 	kfree(rx_ring);
-	xndev->rx_ring = NULL;
 }
 
 static int rx_page_pool_create(struct xdma_rx_ring* rx_ring) {
@@ -276,11 +276,7 @@ void free_rx_pages(struct xdma_rx_ring* rx_ring) {
 }
 
 static irqreturn_t rx_irq_handler(int irq, void* dev_id) {
-	struct net_device_priv* xndev = dev_id;
-
-	struct xdma_rx_ring* rx_ring = xndev->rx_ring;
-	if (unlikely(!rx_ring))
-		return IRQ_NONE;
+	struct xdma_rx_ring* rx_ring = dev_id;
 
 	struct xdma_engine* engine = rx_ring->c2h_engine;
 	if (unlikely(!engine))
@@ -301,13 +297,7 @@ static irqreturn_t rx_irq_handler(int irq, void* dev_id) {
 	return IRQ_HANDLED;
 }
 
-int configure_rx(struct net_device_priv* xndev) {
-	struct xdma_rx_ring* rx_ring = xndev->rx_ring;
-	if (!rx_ring) {
-		pr_info("xndev 0x%p no valid rx_ring.\n", xndev);
-		return -EINVAL;
-	}
-
+int configure_rx(struct xdma_rx_ring* rx_ring) {
 	struct xdma_engine* c2h_engine = rx_ring->c2h_engine;
 	if (!c2h_engine) {
 		pr_info("rx_ring 0x%p no valid c2h_engine.\n", rx_ring);
@@ -323,7 +313,8 @@ int configure_rx(struct net_device_priv* xndev) {
 
 	napi_enable(&rx_ring->napi);
 
-	rv = request_irq(c2h_engine->msix_irq_line, rx_irq_handler, 0, xndev->net_dev->name, xndev);
+	snprintf(rx_ring->irq_name, sizeof(rx_ring->irq_name), "%s-rx-%u", rx_ring->net_dev->name, rx_ring->queue);
+	rv = request_irq(c2h_engine->msix_irq_line, rx_irq_handler, 0, rx_ring->irq_name, rx_ring);
 	if (rv) {
 		pr_info("failed to request irq.\n");
 		goto err_request_irq;
@@ -335,10 +326,21 @@ int configure_rx(struct net_device_priv* xndev) {
 	return 0;
 
 err_start_sgdma:
-	free_irq(c2h_engine->msix_irq_line, xndev);
+	free_irq(c2h_engine->msix_irq_line, rx_ring);
 err_request_irq:
 	napi_disable(&rx_ring->napi);
 err_wr_desc_regs:
 	free_rx_pages(rx_ring);
 	return rv;
+}
+
+void rx_ring_down(struct xdma_rx_ring* rx_ring) {
+	stop_rx_sgdma(rx_ring);
+	free_irq(rx_ring->c2h_engine->msix_irq_line, rx_ring);
+	napi_disable(&rx_ring->napi);
+
+	free_rx_pages(rx_ring);
+	memset(rx_ring->hw_res_ring_virt, 0, sizeof(*rx_ring->hw_res_ring_virt) * rx_ring->count);
+	rx_ring->driver_pi = 0;
+	rx_ring->driver_ci = 0;
 }

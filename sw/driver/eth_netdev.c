@@ -25,6 +25,10 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 	struct net_device* net_dev = rx_ring->net_dev;
 	u32* ci = &rx_ring->driver_ci;
 	int packets_processed;
+	u32 dropped = 0;
+	u32 packets = 0;
+	u32 errors = 0;
+	u64 bytes = 0;
 
 	for (packets_processed = 0; packets_processed < budget; packets_processed++) {
 		struct xdma_result* res = &rx_ring->hw_res_ring_virt[*ci];
@@ -45,7 +49,7 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 
 		if (unlikely(dma_len < sizeof(struct eth_rx_meta) + ETH_HLEN + ETH_FCS_LEN ||
 			     dma_len > rx_ring->buffer_len)) {
-			net_dev->stats.rx_errors++;
+			errors++;
 			page_pool_recycle_direct(rx_ring->page_pool, page);
 			continue;
 		}
@@ -58,7 +62,7 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 
 		struct sk_buff* skb = napi_build_skb(page_buf, PAGE_SIZE << rx_ring->page_order);
 		if (unlikely(!skb)) {
-			net_dev->stats.rx_dropped++;
+			dropped++;
 			page_pool_recycle_direct(rx_ring->page_pool, page);
 			continue;
 		}
@@ -78,11 +82,19 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 			skb->csum = csum_unfold(meta->csum);
 		}
 
-		net_dev->stats.rx_packets++;
-		net_dev->stats.rx_bytes += frame_len;
+		packets++;
+		bytes += frame_len;
 
+		skb_record_rx_queue(skb, rx_ring->queue);
 		napi_gro_receive(&rx_ring->napi, skb);
 	}
+
+	u64_stats_update_begin(&rx_ring->stats->syncp);
+	rx_ring->stats->packets += packets;
+	rx_ring->stats->bytes += bytes;
+	rx_ring->stats->errors += errors;
+	rx_ring->stats->dropped += dropped;
+	u64_stats_update_end(&rx_ring->stats->syncp);
 
 	return packets_processed;
 }
@@ -392,20 +404,30 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 }
 
 static int eth_up(struct net_device_priv* xndev) {
-	int rv = configure_rx(xndev);
-	if (rv) {
-		pr_err("Failed to configure rx ring");
-		return rv;
+	int rv;
+	int q;
+
+	for (q = 0; q < xndev->num_rx_queues; q++) {
+		rv = configure_rx(xndev->rx_rings[q]);
+		if (rv) {
+			pr_err("Failed to configure rx ring %d", q);
+			goto err_rx;
+		}
 	}
 
 	rv = configure_tx(xndev);
 	if (rv) {
 		pr_err("Failed to configure tx ring");
-		return rv;
+		goto err_rx;
 	}
 
 	netif_start_queue(xndev->net_dev);
 	return 0;
+
+err_rx:
+	while (q--)
+		rx_ring_down(xndev->rx_rings[q]);
+	return rv;
 }
 
 static void eth_link_update(struct net_device_priv* xndev) {
@@ -429,7 +451,7 @@ static void eth_link_timer(struct timer_list* t) {
 	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
 }
 
-static int eth_open(struct net_device* net_dev) {
+int eth_open(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	if (!xndev) {
 		pr_info("net_dev 0x%p no valid net_device_priv.\n", net_dev);
@@ -449,7 +471,7 @@ static int eth_open(struct net_device* net_dev) {
 	return 0;
 }
 
-static int eth_close(struct net_device* net_dev) {
+int eth_close(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	if (!xndev)
 		return -EINVAL;
@@ -459,7 +481,6 @@ static int eth_close(struct net_device* net_dev) {
 	netif_tx_disable(net_dev);
 
 	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
-	struct xdma_rx_ring* rx_ring = xndev->rx_ring;
 
 	if (tx_ring && tx_ring->h2c_engine) {
 		stop_tx_sgdma(tx_ring);
@@ -485,16 +506,9 @@ static int eth_close(struct net_device* net_dev) {
 		tx_ring->pending_desc = 0;
 	}
 
-	if (rx_ring && rx_ring->c2h_engine) {
-		stop_rx_sgdma(rx_ring);
-		free_irq(rx_ring->c2h_engine->msix_irq_line, xndev);
-		napi_disable(&rx_ring->napi);
+	for (int q = 0; q < xndev->num_rx_queues; q++)
+		rx_ring_down(xndev->rx_rings[q]);
 
-		free_rx_pages(rx_ring);
-		memset(rx_ring->hw_res_ring_virt, 0, sizeof(*rx_ring->hw_res_ring_virt) * rx_ring->count);
-		rx_ring->driver_pi = 0;
-		rx_ring->driver_ci = 0;
-	}
 	return 0;
 }
 
@@ -503,6 +517,28 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 
 	netdev_stats_to_stats64(stats, &net_dev->stats);
+	for (int q = 0; q < ETH_MAX_RX_QUEUES; q++) {
+		const struct eth_rx_stats* rs = &xndev->rx_stats[q];
+		unsigned int start;
+		u64 dropped;
+		u64 packets;
+		u64 errors;
+		u64 bytes;
+
+		do {
+			start = u64_stats_fetch_begin(&rs->syncp);
+			packets = rs->packets;
+			bytes = rs->bytes;
+			errors = rs->errors;
+			dropped = rs->dropped;
+		} while (u64_stats_fetch_retry(&rs->syncp, start));
+
+		stats->rx_packets += packets;
+		stats->rx_bytes += bytes;
+		stats->rx_errors += errors;
+		stats->rx_dropped += dropped;
+	}
+
 	stats->rx_missed_errors = ioread32(xndev->regs + NIC_REG_RX_OVERFLOW);
 	stats->rx_crc_errors = ioread32(xndev->regs + NIC_REG_RX_CRC);
 	stats->rx_frame_errors = ioread32(xndev->regs + NIC_REG_RX_PCS);

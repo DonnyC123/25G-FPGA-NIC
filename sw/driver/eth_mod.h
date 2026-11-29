@@ -41,6 +41,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 }
 
 #define ETH_MAX_PORTS	   2
+#define ETH_MAX_RX_QUEUES  4
 #define ETH_MAX_MTU_HW	   9000
 #define WATCHDOG_PERIOD	   (5 * HZ)
 #define RX_BUFFER_LEN	   2048
@@ -59,11 +60,20 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 
 // Per-port nic_regs block in the user BAR; matches hw/common/pkg/nic_regs_pkg.sv
 #define NIC_REGS_PORT_STRIDE 0x400
+#define NIC_REG_RSS_CTRL     0x010
+#define NIC_REG_RSS_KEY	     0x014
+#define NIC_REG_RETA	     0x03C
 #define NIC_REG_STATUS	     0x080
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
 #define NIC_STATUS_RX_LOCKED BIT(0)
+#define RSS_CTRL_CHAN_SHIFT  8
+#define RSS_CTRL_CHAN_MASK   (0xFU << RSS_CTRL_CHAN_SHIFT)
+#define NIC_RETA_SIZE	     64
+#define NIC_RETA_ENTRY_BITS  2
+#define NIC_RETA_PER_WORD    (32 / NIC_RETA_ENTRY_BITS)
+#define NIC_RSS_KEY_LEN	     40
 #define LINK_POLL_PERIOD     HZ
 
 #define ETH_RX_HASH_NONE 0
@@ -123,6 +133,15 @@ struct xdma_tx_buffer_info {
 	bool is_meta;
 };
 
+// One per RX queue so the queues' NAPI contexts never share a counter
+struct eth_rx_stats {
+	u64 packets;
+	u64 bytes;
+	u64 errors;
+	u64 dropped;
+	struct u64_stats_sync syncp;
+};
+
 struct xdma_rx_ring {
 	struct napi_struct napi;
 
@@ -158,6 +177,13 @@ struct xdma_rx_ring {
 
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* c2h_engine;
+
+	// RX queue index within the netdev
+	u16 queue;
+	char irq_name[IFNAMSIZ + 8];
+
+	// Lives in the netdev so it outlives the ring across ethtool -L
+	struct eth_rx_stats* stats;
 };
 
 struct xdma_tx_ring {
@@ -198,17 +224,29 @@ struct xdma_tx_ring {
 	struct xdma_engine* h2c_engine;
 };
 
+struct eth_pci_dev;
+
 struct net_device_priv {
 	unsigned long magic;
 	struct pci_dev* pdev;
 	struct xdma_dev* xdev;
 	struct net_device* net_dev;
+	struct eth_pci_dev* epdev;
 
-	struct xdma_rx_ring* rx_ring;
+	struct xdma_rx_ring* rx_rings[ETH_MAX_RX_QUEUES];
 	struct xdma_tx_ring* tx_ring;
 
-	// SFP port, also the XDMA H2C/C2H channel this netdev uses.
+	// SFP port, also the XDMA H2C channel this netdev uses.
 	int port;
+
+	// RX queue q uses C2H channel rx_chans[q]
+	u8 rx_chans[ETH_MAX_RX_QUEUES];
+	int num_rx_queues;
+	struct eth_rx_stats rx_stats[ETH_MAX_RX_QUEUES];
+
+	// RETA entries are RX queue indices; the hw copy holds their C2H channels
+	u32 reta[NIC_RETA_SIZE];
+	u8 rss_key[NIC_RSS_KEY_LEN];
 
 	// This port's nic_regs block
 	void __iomem* regs;
@@ -221,6 +259,9 @@ struct eth_pci_dev {
 	struct xdma_dev* xdev;
 	int num_ports;
 	struct net_device* net_devs[ETH_MAX_PORTS];
+
+	// C2H channels no port owns; changed under rtnl_lock after probe
+	unsigned long free_rx_chans;
 };
 
 // eth_netdev.c — NAPI poll callbacks (needed by ring files for netif_napi_add)
@@ -228,12 +269,13 @@ int rx_napi_poll(struct napi_struct* napi, int weight);
 int tx_napi_poll(struct napi_struct* napi, int weight);
 
 // eth_rx_ring.c
-int rx_ring_init(struct net_device_priv* xndev);
-void rx_ring_free(struct net_device_priv* xndev);
+int rx_ring_init(struct net_device_priv* xndev, u16 queue);
+void rx_ring_free(struct xdma_rx_ring* rx_ring);
 int stop_rx_sgdma(struct xdma_rx_ring* rx_ring);
 void free_rx_pages(struct xdma_rx_ring* rx_ring);
 void rx_xdma_desc_set(struct xdma_rx_ring* rx_ring, u32 idx, dma_addr_t dma, int len);
-int configure_rx(struct net_device_priv* xndev);
+int configure_rx(struct xdma_rx_ring* rx_ring);
+void rx_ring_down(struct xdma_rx_ring* rx_ring);
 
 // eth_tx_ring.c
 int tx_ring_init(struct net_device_priv* xndev);
@@ -244,5 +286,12 @@ int configure_tx(struct net_device_priv* xndev);
 
 // eth_netdev.c
 extern const struct net_device_ops netdev_ops;
+int eth_open(struct net_device* net_dev);
+int eth_close(struct net_device* net_dev);
+
+// eth_ethtool.c
+extern const struct ethtool_ops eth_ethtool_ops;
+void eth_rss_init(struct net_device_priv* xndev);
+int eth_set_rx_queues(struct net_device_priv* xndev, int count);
 
 #endif
