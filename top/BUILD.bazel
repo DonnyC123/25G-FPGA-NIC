@@ -13,6 +13,7 @@ verilog_library(
         "//hw/rtl_utils/if:axi4_lite_if",
         "//hw/rtl_utils/if:axi_stream_if",
         "//hw/rx_pcs/rtl:rx_lock_watchdog",
+        "//hw/rx_queue/rtl:rx_queue_xbar",
         "//hw/rx_top/rtl:rx_top",
         "//hw/tx_top/rtl:tx_top",
     ],

@@ -1,23 +1,27 @@
-# Gives xdma_1 in design_1 one H2C and one C2H AXI-Stream channel per SFP port
-# and makes the new channel ports external, so design_1_wrapper has
-# M_AXIS_H2C_1_0 / S_AXIS_C2H_1_0 next to the existing _0_0 ports.
+# Gives xdma_1 in design_1 one H2C channel per SFP port and four C2H channels
+# shared out between the ports as RX queues (nic_regs RSS ctrl channel mask),
+# and makes the new channel ports external on design_1_wrapper.
 #
 # Run from the Tcl console with the nic project open:
 #   source /share/25G-FPGA-NIC/top/scripts/xdma_channels.tcl
 
-set num_ports 2
+set num_h2c 2
+set num_c2h 4
 
 open_bd_design [get_files design_1.bd]
 
 set_property -dict [list \
-  CONFIG.xdma_rnum_chnl $num_ports \
-  CONFIG.xdma_wnum_chnl $num_ports \
+  CONFIG.xdma_rnum_chnl $num_h2c \
+  CONFIG.xdma_wnum_chnl $num_c2h \
 ] [get_bd_cells xdma_1]
 
-for {set i 1} {$i < $num_ports} {incr i} {
+for {set i 1} {$i < $num_h2c} {incr i} {
   if {[get_bd_intf_ports -quiet M_AXIS_H2C_${i}_0] eq ""} {
     make_bd_intf_pins_external [get_bd_intf_pins xdma_1/M_AXIS_H2C_${i}]
   }
+}
+
+for {set i 1} {$i < $num_c2h} {incr i} {
   if {[get_bd_intf_ports -quiet S_AXIS_C2H_${i}_0] eq ""} {
     make_bd_intf_pins_external [get_bd_intf_pins xdma_1/S_AXIS_C2H_${i}]
   }
@@ -40,4 +44,4 @@ save_bd_design
 generate_target all [get_files design_1.bd]
 make_wrapper -files [get_files design_1.bd] -top -force
 
-puts "xdma_1 now has $num_ports H2C and $num_ports C2H channels"
+puts "xdma_1 now has $num_h2c H2C and $num_c2h C2H channels"

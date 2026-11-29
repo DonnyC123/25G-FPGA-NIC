@@ -39,7 +39,7 @@ def merge(old: int, new: int, strb: int) -> int:
 
 class NicRegsModel:
     def __init__(self) -> None:
-        self.regs: dict[int, int] = {VERSION_IDX: regs.NIC_REGS_VERSION, CTRL_IDX: 0}
+        self.regs: dict[int, int] = {VERSION_IDX: regs.NIC_REGS_VERSION, CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF}
         for k, word in enumerate(default_key_words()):
             self.regs[KEY_IDX + k] = word
         for k in range(regs.RETA_WORDS):
@@ -70,6 +70,10 @@ class NicRegsModel:
     @property
     def udp_ports_en(self) -> int:
         return (self.regs[CTRL_IDX] >> regs.RSS_CTRL_UDP_PORTS_BIT) & 1
+
+    @property
+    def chan_mask(self) -> int:
+        return (self.regs[CTRL_IDX] >> regs.RSS_CTRL_CHAN_OFF) & ((1 << regs.NIC_RX_CHANNELS) - 1)
 
 
 class NicRegsTestBase:
@@ -104,6 +108,7 @@ class NicRegsTestBase:
             int(self.dut.rss_key_o.value) == self.model.key
             and int(self.dut.reta_o.value) == self.model.reta
             and int(self.dut.udp_ports_en_o.value) == self.model.udp_ports_en
+            and int(self.dut.rx_chan_mask_o.value) == self.model.chan_mask
         )
 
     async def check_outputs(self) -> None:
@@ -116,5 +121,6 @@ class NicRegsTestBase:
             f"eth outputs never matched: key {int(self.dut.rss_key_o.value):#x} "
             f"vs {self.model.key:#x}, reta {int(self.dut.reta_o.value):#x} "
             f"vs {self.model.reta:#x}, udp {int(self.dut.udp_ports_en_o.value)} "
-            f"vs {self.model.udp_ports_en}"
+            f"vs {self.model.udp_ports_en}, chan {int(self.dut.rx_chan_mask_o.value):#x} "
+            f"vs {self.model.chan_mask:#x}"
         )

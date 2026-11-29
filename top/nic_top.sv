@@ -44,14 +44,29 @@ module nic_top
   localparam int AXI_DATA_W = 256;
   localparam int GT_DATA_W  = 64;
 
-  axi_stream_if #(.DATA_W(AXI_DATA_W)) rx_axi_stream [NIC_PORTS] ();
-  axi_stream_if #(.DATA_W(AXI_DATA_W)) tx_axi_stream [NIC_PORTS] ();
+  localparam int AXI_MASK_W = AXI_DATA_W / 8;
+
+  axi_stream_if #(.DATA_W(AXI_DATA_W)) rx_axi_stream  [NIC_PORTS] ();
+  axi_stream_if #(.DATA_W(AXI_DATA_W)) c2h_axi_stream [NIC_RX_CHANNELS] ();
+  axi_stream_if #(.DATA_W(AXI_DATA_W)) tx_axi_stream  [NIC_PORTS] ();
   axi4_lite_if                         nic_axil ();
 
   logic [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key;
   logic [NIC_PORTS-1:0]                                 udp_ports_en;
   logic [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta;
   logic [NIC_PORTS-1:0]                                 cfg_eth_rst;
+  rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
+
+  logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
+  logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
+  logic [NIC_PORTS-1:0]                                 port_rx_last;
+  logic [NIC_PORTS-1:0]                                 port_rx_valid;
+  logic [NIC_PORTS-1:0]                                 port_rx_ready;
+  logic [NIC_RX_CHANNELS-1:0][AXI_DATA_W-1:0]           c2h_data;
+  logic [NIC_RX_CHANNELS-1:0][AXI_MASK_W-1:0]           c2h_mask;
+  logic [NIC_RX_CHANNELS-1:0]                           c2h_last;
+  logic [NIC_RX_CHANNELS-1:0]                           c2h_valid;
+  logic [NIC_RX_CHANNELS-1:0]                           c2h_ready;
 
   logic                 freerun_clk;
   logic                 mgtrefclk_227;
@@ -151,7 +166,10 @@ module nic_top
     assign tx_axi_stream[p].mask  = '0;
     assign tx_axi_stream[p].valid = 1'b0;
     assign tx_axi_stream[p].last  = 1'b0;
-    assign rx_axi_stream[p].ready = 1'b1;
+  end
+
+  for (genvar c = 0; c < NIC_RX_CHANNELS; c++) begin : g_no_pcie_c2h
+    assign c2h_axi_stream[c].ready = 1'b1;
   end
 `else
   design_1_wrapper design_1_wrapper_inst (
@@ -170,21 +188,31 @@ module nic_top
       .M_AXIS_H2C_0_0_tvalid(tx_axi_stream[0].valid),
       .M_AXIS_H2C_0_0_tlast (tx_axi_stream[0].last),
       .M_AXIS_H2C_0_0_tready(tx_axi_stream[0].ready),
-      .S_AXIS_C2H_0_0_tdata (rx_axi_stream[0].data),
-      .S_AXIS_C2H_0_0_tkeep (rx_axi_stream[0].mask),
-      .S_AXIS_C2H_0_0_tvalid(rx_axi_stream[0].valid),
-      .S_AXIS_C2H_0_0_tlast (rx_axi_stream[0].last),
-      .S_AXIS_C2H_0_0_tready(rx_axi_stream[0].ready),
+      .S_AXIS_C2H_0_0_tdata (c2h_axi_stream[0].data),
+      .S_AXIS_C2H_0_0_tkeep (c2h_axi_stream[0].mask),
+      .S_AXIS_C2H_0_0_tvalid(c2h_axi_stream[0].valid),
+      .S_AXIS_C2H_0_0_tlast (c2h_axi_stream[0].last),
+      .S_AXIS_C2H_0_0_tready(c2h_axi_stream[0].ready),
       .M_AXIS_H2C_1_0_tdata (tx_axi_stream[1].data),
       .M_AXIS_H2C_1_0_tkeep (tx_axi_stream[1].mask),
       .M_AXIS_H2C_1_0_tvalid(tx_axi_stream[1].valid),
       .M_AXIS_H2C_1_0_tlast (tx_axi_stream[1].last),
       .M_AXIS_H2C_1_0_tready(tx_axi_stream[1].ready),
-      .S_AXIS_C2H_1_0_tdata (rx_axi_stream[1].data),
-      .S_AXIS_C2H_1_0_tkeep (rx_axi_stream[1].mask),
-      .S_AXIS_C2H_1_0_tvalid(rx_axi_stream[1].valid),
-      .S_AXIS_C2H_1_0_tlast (rx_axi_stream[1].last),
-      .S_AXIS_C2H_1_0_tready(rx_axi_stream[1].ready),
+      .S_AXIS_C2H_1_0_tdata (c2h_axi_stream[1].data),
+      .S_AXIS_C2H_1_0_tkeep (c2h_axi_stream[1].mask),
+      .S_AXIS_C2H_1_0_tvalid(c2h_axi_stream[1].valid),
+      .S_AXIS_C2H_1_0_tlast (c2h_axi_stream[1].last),
+      .S_AXIS_C2H_1_0_tready(c2h_axi_stream[1].ready),
+      .S_AXIS_C2H_2_0_tdata (c2h_axi_stream[2].data),
+      .S_AXIS_C2H_2_0_tkeep (c2h_axi_stream[2].mask),
+      .S_AXIS_C2H_2_0_tvalid(c2h_axi_stream[2].valid),
+      .S_AXIS_C2H_2_0_tlast (c2h_axi_stream[2].last),
+      .S_AXIS_C2H_2_0_tready(c2h_axi_stream[2].ready),
+      .S_AXIS_C2H_3_0_tdata (c2h_axi_stream[3].data),
+      .S_AXIS_C2H_3_0_tkeep (c2h_axi_stream[3].mask),
+      .S_AXIS_C2H_3_0_tvalid(c2h_axi_stream[3].valid),
+      .S_AXIS_C2H_3_0_tlast (c2h_axi_stream[3].last),
+      .S_AXIS_C2H_3_0_tready(c2h_axi_stream[3].ready),
       .M_AXI_LITE_0_awaddr  (nic_axil.awaddr),
       .M_AXI_LITE_0_awprot  (nic_axil.awprot),
       .M_AXI_LITE_0_awvalid (nic_axil.awvalid),
@@ -299,8 +327,47 @@ module nic_top
       .rx_drops_i    (rx_drops),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
-      .reta_o        (reta)
+      .reta_o        (reta),
+      .rx_chan_mask_o(rx_chan_mask)
   );
+
+  for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port_rx
+    always_comb begin
+      port_rx_data[p]        = rx_axi_stream[p].data;
+      port_rx_mask[p]        = rx_axi_stream[p].mask;
+      port_rx_last[p]        = rx_axi_stream[p].last;
+      port_rx_valid[p]       = rx_axi_stream[p].valid;
+      rx_axi_stream[p].ready = port_rx_ready[p];
+    end
+  end
+
+  rx_queue_xbar #(
+      .DATA_W(AXI_DATA_W)
+  ) rx_queue_xbar_inst (
+      .clk        (axi_aclk),
+      .rst        (rx_axi_rst),
+      .data_i     (port_rx_data),
+      .mask_i     (port_rx_mask),
+      .last_i     (port_rx_last),
+      .valid_i    (port_rx_valid),
+      .ready_o    (port_rx_ready),
+      .chan_mask_i(rx_chan_mask),
+      .data_o     (c2h_data),
+      .mask_o     (c2h_mask),
+      .last_o     (c2h_last),
+      .valid_o    (c2h_valid),
+      .ready_i    (c2h_ready)
+  );
+
+  for (genvar c = 0; c < NIC_RX_CHANNELS; c++) begin : g_c2h
+    always_comb begin
+      c2h_axi_stream[c].data  = c2h_data[c];
+      c2h_axi_stream[c].mask  = c2h_mask[c];
+      c2h_axi_stream[c].last  = c2h_last[c];
+      c2h_axi_stream[c].valid = c2h_valid[c];
+      c2h_ready[c]            = c2h_axi_stream[c].ready;
+    end
+  end
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port
     logic       rx_ready;

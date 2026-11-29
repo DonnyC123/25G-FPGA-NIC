@@ -29,7 +29,8 @@ module nic_regs_top
 
   output logic [RSS_KEY_W-1:0]               rss_key_o,
   output logic                               udp_ports_en_o,
-  output logic [RETA_SIZE*RSS_QUEUE_W-1:0]   reta_o
+  output logic [RETA_SIZE*RSS_QUEUE_W-1:0]   reta_o,
+  output rx_chan_mask_t                      rx_chan_mask_o
 );
 
   axi4_lite_if s_axil ();
@@ -37,6 +38,7 @@ module nic_regs_top
   logic [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key;
   logic [NIC_PORTS-1:0]                                 udp_ports_en;
   logic [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta;
+  rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
 
   always_comb begin
     s_axil.awaddr  = s_axil_awaddr;
@@ -62,7 +64,8 @@ module nic_regs_top
       .rx_drops_i    ('0),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
-      .reta_o        (reta)
+      .reta_o        (reta),
+      .rx_chan_mask_o(rx_chan_mask)
   );
 
   always_comb begin
@@ -77,6 +80,7 @@ module nic_regs_top
     rss_key_o      = rss_key[0];
     udp_ports_en_o = udp_ports_en[0];
     reta_o         = reta[0];
+    rx_chan_mask_o = rx_chan_mask[0];
   end
 
 endmodule

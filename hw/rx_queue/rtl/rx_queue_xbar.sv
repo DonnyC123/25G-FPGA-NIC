@@ -1,0 +1,75 @@
+module rx_queue_xbar
+  import nic_regs_pkg::*;
+  import rx_meta_pkg::*;
+#(
+  parameter  int DATA_W = 256,
+  localparam int MASK_W = DATA_W / 8
+) (
+  input  logic                                            clk,
+  input  logic          [NIC_PORTS-1:0]                   rst,
+
+  input  logic          [NIC_PORTS-1:0][DATA_W-1:0]       data_i,
+  input  logic          [NIC_PORTS-1:0][MASK_W-1:0]       mask_i,
+  input  logic          [NIC_PORTS-1:0]                   last_i,
+  input  logic          [NIC_PORTS-1:0]                   valid_i,
+  output logic          [NIC_PORTS-1:0]                   ready_o,
+  input  rx_chan_mask_t [NIC_PORTS-1:0]                   chan_mask_i,
+
+  output logic          [NIC_RX_CHANNELS-1:0][DATA_W-1:0] data_o,
+  output logic          [NIC_RX_CHANNELS-1:0][MASK_W-1:0] mask_o,
+  output logic          [NIC_RX_CHANNELS-1:0]             last_o,
+  output logic          [NIC_RX_CHANNELS-1:0]             valid_o,
+  input  logic          [NIC_RX_CHANNELS-1:0]             ready_i
+);
+
+  rx_chan_mask_t                 claimed;
+  rx_chan_mask_t [NIC_PORTS-1:0] owned;
+  rx_chan_mask_t [NIC_PORTS-1:0] port_valid;
+  rx_chan_mask_t [NIC_PORTS-1:0] port_ready;
+
+  always_comb begin
+    claimed = '0;
+    for (int p = 0; p < NIC_PORTS; p++) begin
+      owned[p] = chan_mask_i[p] & ~claimed;
+      claimed  = claimed | chan_mask_i[p];
+    end
+  end
+
+  for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port
+    rx_queue_demux rx_queue_demux_inst (
+        .clk        (clk),
+        .rst        (rst[p]),
+        .queue_i    (data_i[p][RX_META_QUEUE_OFF*RX_META_BYTE_W+:RX_META_BYTE_W]),
+        .valid_i    (valid_i[p]),
+        .last_i     (last_i[p]),
+        .ready_o    (ready_o[p]),
+        .chan_mask_i(owned[p]),
+        .valid_o    (port_valid[p]),
+        .ready_i    (port_ready[p])
+    );
+  end
+
+  always_comb begin
+    for (int p = 0; p < NIC_PORTS; p++) begin
+      port_ready[p] = owned[p] & ready_i;
+    end
+  end
+
+  always_comb begin
+    for (int c = 0; c < NIC_RX_CHANNELS; c++) begin
+      data_o[c]  = data_i[0];
+      mask_o[c]  = mask_i[0];
+      last_o[c]  = last_i[0];
+      valid_o[c] = 1'b0;
+      for (int p = 0; p < NIC_PORTS; p++) begin
+        if (owned[p][c]) begin
+          data_o[c]  = data_i[p];
+          mask_o[c]  = mask_i[p];
+          last_o[c]  = last_i[p];
+          valid_o[c] = port_valid[p][c];
+        end
+      end
+    end
+  end
+
+endmodule

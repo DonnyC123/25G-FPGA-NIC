@@ -12,7 +12,8 @@ module nic_regs
   input  rx_drops_t         [NIC_PORTS-1:0]                                 rx_drops_i,
   output logic              [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key_o,
   output logic              [NIC_PORTS-1:0]                                 udp_ports_en_o,
-  output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o
+  output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o,
+  output rx_chan_mask_t     [NIC_PORTS-1:0]                                 rx_chan_mask_o
 );
 
   localparam int                        SLOT_W       = $clog2(RSS_REGS_WORDS);
@@ -30,6 +31,13 @@ module nic_regs
   end
 
   localparam rss_regs_t RESET_REGS = '{reta: '0, key: {<<NIC_REGS_DATA_W{RSS_DEFAULT_KEY}}, ctrl: '0};
+
+  function automatic rss_regs_t reset_regs(input int p);
+    rss_regs_t r;
+    r = RESET_REGS;
+    r.ctrl[RSS_CTRL_CHAN_OFF+:NIC_RX_CHANNELS] = rx_chan_mask_t'(1 << p);
+    return r;
+  endfunction
 
   logic      [NIC_REGS_PORT_SEL_W-1:0] wr_sel;
   logic      [NIC_REGS_PORT_SEL_W-1:0] rd_sel;
@@ -152,7 +160,7 @@ module nic_regs
   always_ff @(posedge axi_clk) begin
     if (axi_rst) begin
       for (int p = 0; p < NIC_PORTS; p++) begin
-        cfg_q[p].regs <= RESET_REGS;
+        cfg_q[p].regs <= reset_regs(p);
       end
       dirty_q  <= '1;
       drops_q  <= '0;
@@ -234,6 +242,12 @@ module nic_regs
       rss_key_o[p]      = {<<NIC_REGS_DATA_W{eth_regs_q.key}};
       reta_o[p]         = eth_regs_q.reta;
       udp_ports_en_o[p] = eth_regs_q.ctrl[RSS_CTRL_UDP_PORTS_BIT];
+    end
+  end
+
+  always_comb begin
+    for (int p = 0; p < NIC_PORTS; p++) begin
+      rx_chan_mask_o[p] = cfg_q[p].regs.ctrl[RSS_CTRL_CHAN_OFF+:NIC_RX_CHANNELS];
     end
   end
 

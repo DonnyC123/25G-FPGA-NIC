@@ -1,0 +1,21 @@
+load("@rules_verilog//verilog:defs.bzl", "verilog_library")
+
+verilog_library(
+    name = "rx_queue_demux",
+    srcs = ["rx_queue_demux.sv"],
+    deps = [
+        "//hw/common/pkg:nic_regs_pkg",
+        "//hw/common/pkg:rx_meta_pkg",
+    ],
+)
+
+verilog_library(
+    name = "rx_queue_xbar",
+    srcs = ["rx_queue_xbar.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:nic_regs_pkg",
+        "//hw/common/pkg:rx_meta_pkg",
+        ":rx_queue_demux",
+    ],
+)
