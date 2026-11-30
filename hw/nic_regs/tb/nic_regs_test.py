@@ -66,6 +66,16 @@ async def test_slow_eth_clock(dut) -> None:
 
 
 @cocotb.test()
+async def test_rx_busy(dut) -> None:
+    tb = await NicRegsTestBase.start(dut)
+    for busy in range(1 << regs.NIC_PORTS):
+        dut.rx_busy_i.value = busy
+        for p in range(regs.NIC_PORTS):
+            data, _ = await tb.axil.read(p * regs.NIC_REGS_PORT_STRIDE + regs.REG_RX_BUSY_OFF)
+            assert data == busy >> p & 1, f"port {p} busy {data}, want {busy >> p & 1}"
+
+
+@cocotb.test()
 async def test_random_backpressure(dut) -> None:
     tb = await NicRegsTestBase.start(dut)
     tb.axil.ready_probability = 0.3

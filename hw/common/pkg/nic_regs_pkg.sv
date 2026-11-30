@@ -29,6 +29,7 @@ package nic_regs_pkg;
   localparam int REG_RX_DROPS_OFF       = REG_STATUS_OFF + NIC_REGS_WORD_BYTES;
 
   localparam int RX_DROPS_WORDS         = 3;
+  localparam int REG_RX_BUSY_OFF        = REG_RX_DROPS_OFF + RX_DROPS_WORDS * NIC_REGS_WORD_BYTES;
 
   typedef struct packed {
     logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0]         reta;

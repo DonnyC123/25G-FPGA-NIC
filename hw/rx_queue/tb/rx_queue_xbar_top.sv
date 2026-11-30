@@ -3,10 +3,11 @@ module rx_queue_xbar_top
 #(
   parameter int AXI_DATA_W = 256
 ) (
-  input logic          axi_clk,
-  input logic          axi_rst,
-  input rx_chan_mask_t chan_mask_0_i,
-  input rx_chan_mask_t chan_mask_1_i
+  input  logic                 axi_clk,
+  input  logic                 axi_rst,
+  input  rx_chan_mask_t        chan_mask_0_i,
+  input  rx_chan_mask_t        chan_mask_1_i,
+  output logic [NIC_PORTS-1:0] busy_o
 );
 
   localparam int MASK_W = AXI_DATA_W / 8;
@@ -35,6 +36,7 @@ module rx_queue_xbar_top
       .valid_i    ({s_axi_1.valid, s_axi_0.valid}),
       .ready_o    (ready),
       .chan_mask_i({chan_mask_1_i, chan_mask_0_i}),
+      .busy_o     (busy_o),
       .data_o     (data),
       .mask_o     (mask),
       .last_o     (last),

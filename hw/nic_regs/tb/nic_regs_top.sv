@@ -27,6 +27,7 @@ module nic_regs_top
   output logic                               s_axil_rvalid,
   input  logic                               s_axil_rready,
 
+  input  logic [NIC_PORTS-1:0]               rx_busy_i,
   output logic [RSS_KEY_W-1:0]               rss_key_o,
   output logic                               udp_ports_en_o,
   output logic [RETA_SIZE*RSS_QUEUE_W-1:0]   reta_o,
@@ -62,6 +63,7 @@ module nic_regs_top
       .eth_rst       ({NIC_PORTS{eth_rst}}),
       .status_i      ('0),
       .rx_drops_i    ('0),
+      .rx_busy_i     (rx_busy_i),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
       .reta_o        (reta),

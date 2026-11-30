@@ -85,6 +85,7 @@ class NicRegsTestBase:
     @classmethod
     async def start(cls, dut, eth_period_ps: int = ETH_PERIOD_PS) -> Self:
         tb = cls(dut)
+        dut.rx_busy_i.value = 0
         await initialize_tb(dut, {"axi_clk": AXI_PERIOD_PS, "eth_clk": eth_period_ps})
         return tb
 

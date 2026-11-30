@@ -78,28 +78,47 @@ class RxQueueXbarTb:
     async def wait_transfers(self, channel: int, count: int) -> None:
         axi = self.monitors[channel].axi
         seen = 0
-        while seen < count:
+        for _ in range(DRAIN_CYCLES):
             await RisingEdge(self.dut.axi_clk)
             await ReadOnly()
             seen += int(axi.valid.value and axi.ready.value)
-        await RisingEdge(self.dut.axi_clk)
+            if seen >= count:
+                await RisingEdge(self.dut.axi_clk)
+                return
+        raise AssertionError(f"channel {channel} saw {seen} of {count} transfers")
 
-    async def send(self, port: int, queue_byte: int, payload: bytes) -> None:
+    def busy(self, port: int) -> bool:
+        return bool(int(self.dut.busy_o.value) >> port & 1)
+
+    async def wait_not_busy(self, port: int) -> None:
+        for _ in range(DRAIN_CYCLES):
+            await RisingEdge(self.dut.axi_clk)
+            await ReadOnly()
+            if not self.busy(port):
+                await RisingEdge(self.dut.axi_clk)
+                return
+        raise AssertionError(f"port {port} busy for {DRAIN_CYCLES} cycles")
+
+    async def wait_idle(self, port: int) -> None:
+        for _ in range(DRAIN_CYCLES):
+            if not self.drivers[port].busy():
+                return
+            await RisingEdge(self.dut.axi_clk)
+        raise AssertionError(f"port {port} input stalled for {DRAIN_CYCLES} cycles")
+
+    async def send(self, port: int, queue_byte: int, payload: bytes, channel: int | None = None) -> None:
         frame = rx_frame(queue_byte, payload)
-        self.expected[route(self.owned[port], queue_byte)].append(frame)
+        if channel is None:
+            channel = route(self.owned[port], queue_byte)
+        self.expected[channel].append(frame)
         await self.sequences[port].add_frame(frame)
 
     def received(self) -> int:
         return sum(len(monitor.items) for monitor in self.monitors)
 
     async def finish(self) -> None:
-        for p, driver in enumerate(self.drivers):
-            for _ in range(DRAIN_CYCLES):
-                if not driver.busy():
-                    break
-                await RisingEdge(self.dut.axi_clk)
-            if driver.busy():
-                raise AssertionError(f"port {p} input stalled for {DRAIN_CYCLES} cycles")
+        for p in range(regs.NIC_PORTS):
+            await self.wait_idle(p)
         total = sum(len(frames) for frames in self.expected)
         for _ in range(DRAIN_CYCLES):
             if self.received() >= total:

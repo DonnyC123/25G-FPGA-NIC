@@ -10,7 +10,8 @@ module rx_queue_demux
   output logic                      ready_o,
   input  rx_chan_mask_t             chan_mask_i,
   output rx_chan_mask_t             valid_o,
-  input  rx_chan_mask_t             ready_i
+  input  rx_chan_mask_t             ready_i,
+  output rx_chan_mask_t             busy_o
 );
 
   localparam int CHAN_W = $clog2(NIC_RX_CHANNELS);
@@ -20,7 +21,6 @@ module rx_queue_demux
   logic [CHAN_W-1:0] target;
   logic [CHAN_W-1:0] sel;
   logic              enabled;
-  logic              drain;
 
   logic              first_d;
   logic              first_q;
@@ -37,12 +37,13 @@ module rx_queue_demux
     end
     target  = chan_mask_i[queue] ? queue : fallback;
     sel     = first_q ? target : sel_q;
-    enabled = chan_mask_i != '0;
-    drain   = !first_q && !chan_mask_i[sel_q];
+    enabled = !first_q || chan_mask_i != '0;
 
     valid_o      = '0;
-    valid_o[sel] = valid_i && enabled && !drain;
-    ready_o      = drain || (enabled && ready_i[sel]);
+    valid_o[sel] = valid_i && enabled;
+    ready_o      = enabled && ready_i[sel];
+
+    busy_o = first_q ? '0 : rx_chan_mask_t'(1) << sel_q;
 
     first_d = first_q;
     sel_d   = sel_q;

@@ -56,6 +56,7 @@ module nic_top
   logic [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta;
   logic [NIC_PORTS-1:0]                                 cfg_eth_rst;
   rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
+  logic [NIC_PORTS-1:0]                                 rx_busy;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -325,6 +326,7 @@ module nic_top
       .eth_rst       (cfg_eth_rst),
       .status_i      (status),
       .rx_drops_i    (rx_drops),
+      .rx_busy_i     (rx_busy),
       .rss_key_o     (rss_key),
       .udp_ports_en_o(udp_ports_en),
       .reta_o        (reta),
@@ -352,6 +354,7 @@ module nic_top
       .valid_i    (port_rx_valid),
       .ready_o    (port_rx_ready),
       .chan_mask_i(rx_chan_mask),
+      .busy_o     (rx_busy),
       .data_o     (c2h_data),
       .mask_o     (c2h_mask),
       .last_o     (c2h_last),
