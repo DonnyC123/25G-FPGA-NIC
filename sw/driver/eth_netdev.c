@@ -413,6 +413,19 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	return NETDEV_TX_OK;
 }
 
+// Spread by C2H channel, which is unique across ports; TX shares rx-0's CPU
+static void eth_irq_spread(struct net_device_priv* xndev) {
+	int node = dev_to_node(&xndev->pdev->dev);
+
+	for (int q = 0; q < xndev->num_rx_queues; q++) {
+		int cpu = cpumask_local_spread(xndev->rx_chans[q], node);
+
+		irq_set_affinity_and_hint(xndev->rx_rings[q]->c2h_engine->msix_irq_line, cpumask_of(cpu));
+	}
+	irq_set_affinity_and_hint(xndev->tx_ring->h2c_engine->msix_irq_line,
+				  cpumask_of(cpumask_local_spread(xndev->rx_chans[0], node)));
+}
+
 static int eth_up(struct net_device_priv* xndev) {
 	int rv;
 	int q;
@@ -433,6 +446,8 @@ static int eth_up(struct net_device_priv* xndev) {
 
 	if (eth_rx_rmap_init(xndev))
 		netdev_warn(xndev->net_dev, "no rx cpu rmap, aRFS is off\n");
+	// After the rmap, so its affinity notifiers see where each queue lands
+	eth_irq_spread(xndev);
 	eth_flow_restore(xndev);
 
 	eth_rx_chans_write(xndev, true);
@@ -520,6 +535,7 @@ int eth_close(struct net_device* net_dev) {
 		napi_disable(&tx_ring->napi);
 		tx_ring_drain(tx_ring);
 		stop_tx_sgdma(tx_ring);
+		irq_update_affinity_hint(tx_ring->h2c_engine->msix_irq_line, NULL);
 		free_irq(tx_ring->h2c_engine->msix_irq_line, xndev);
 
 		u32 ci = tx_ring->driver_ci;

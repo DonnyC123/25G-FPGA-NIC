@@ -336,6 +336,7 @@ err_wr_desc_regs:
 
 void rx_ring_down(struct xdma_rx_ring* rx_ring) {
 	stop_rx_sgdma(rx_ring);
+	irq_update_affinity_hint(rx_ring->c2h_engine->msix_irq_line, NULL);
 	free_irq(rx_ring->c2h_engine->msix_irq_line, rx_ring);
 	napi_disable(&rx_ring->napi);
 
