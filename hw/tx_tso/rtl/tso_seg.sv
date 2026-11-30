@@ -38,7 +38,6 @@ module tso_seg
   logic      [LEN_W-1:0]           left_after;
   logic                            seg_last;
   logic      [LEN_W-1:0]           tot_len;
-  logic      [LEN_W-1:0]           tcp_len;
   logic      [TX_META_BYTE_W-1:0]  flags;
 
   tso_meta_t                       meta_d;
@@ -77,7 +76,6 @@ module tso_seg
     left_after = src_left - seg_len;
     seg_last   = left_after == '0;
     tot_len    = LEN_W'(meta.hdr_len) - LEN_W'(meta.l3_pos) + seg_len;
-    tcp_len    = LEN_W'(meta.hdr_len) - l4_pos + seg_len;
 
     flags      = meta.tcp_flags;
     if (!seg_last) begin
@@ -95,10 +93,8 @@ module tso_seg
     frame_len_d = frame_len_q;
     tot_len_d   = tot_len_q;
     ip_id_d     = ip_id_q;
-    ip_check_d  = ip_check_q;
     seq_d       = seq_q;
     flags_d     = flags_q;
-    tcp_check_d = tcp_check_q;
 
     if (start_i) begin
       meta_d      = meta;
@@ -109,11 +105,12 @@ module tso_seg
       frame_len_d = LEN_W'(meta.hdr_len) + seg_len;
       tot_len_d   = tot_len;
       ip_id_d     = ip_id;
-      ip_check_d  = ~ones_sum_fold(CSUM_ACCUM_W'(meta.ip_csum_base) + CSUM_ACCUM_W'(tot_len) + CSUM_ACCUM_W'(ip_id));
       seq_d       = seq;
       flags_d     = flags;
-      tcp_check_d = ones_sum_fold(CSUM_ACCUM_W'(meta.tcp_csum_seed) + CSUM_ACCUM_W'(tcp_len));
     end
+
+    ip_check_d  = ~ones_sum_fold(CSUM_ACCUM_W'(meta_q.ip_csum_base) + CSUM_ACCUM_W'(tot_len_q) + CSUM_ACCUM_W'(ip_id_q));
+    tcp_check_d = ones_sum_fold(CSUM_ACCUM_W'(meta_q.tcp_csum_seed) + CSUM_ACCUM_W'(frame_len_q - l4_pos_q));
   end
 
   always_ff @(posedge clk) begin
