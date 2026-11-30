@@ -9,6 +9,9 @@ module rx_rss
   input  logic           [RSS_KEY_W-1:0]                  rss_key_i,
   input  logic                                            udp_ports_en_i,
   input  logic           [RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_i,
+  input  logic                                            flow_rst,
+  input  logic                                            flow_cmd_valid_i,
+  input  flow_cmd_t                                       flow_cmd_i,
   output rx_eth_stream_t                                  eth_stream_o,
   output logic                                            rss_valid_o,
   output rss_meta_t                                       rss_o
@@ -39,7 +42,10 @@ module rx_rss
   logic           [RSS_HASH_W-1:0]                      hash_d;
   logic           [RSS_HASH_W-1:0]                      hash_q;
 
-  rss_meta_t                                           rss_d;
+  logic                                                 flow_hit;
+  logic           [RSS_QUEUE_W-1:0]                     flow_chan;
+
+  rss_meta_t                                            rss_d;
   rss_meta_t                                            rss_q;
   logic                                                 rss_valid_q;
 
@@ -50,6 +56,16 @@ module rx_rss
       .eth_stream_o(parse_stream),
       .meta_valid_o(parse_valid),
       .meta_o      (parse_meta)
+  );
+
+  rx_flow_table rx_flow_table_inst (
+      .clk         (clk),
+      .rst         (flow_rst),
+      .cmd_valid_i (flow_cmd_valid_i),
+      .cmd_i       (flow_cmd_i),
+      .parse_meta_i(parse_meta),
+      .hit_o       (flow_hit),
+      .chan_o      (flow_chan)
   );
 
   always_comb begin
@@ -118,7 +134,7 @@ module rx_rss
 
     if (hash_type != RSS_HASH_NONE) begin
       rss_d.hash     = hash_q;
-      rss_d.rx_queue = reta_i[hash_q[RETA_ADDR_W-1:0]];
+      rss_d.rx_queue = flow_hit ? flow_chan : reta_i[hash_q[RETA_ADDR_W-1:0]];
     end
   end
 

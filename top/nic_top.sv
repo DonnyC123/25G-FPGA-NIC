@@ -57,6 +57,8 @@ module nic_top
   logic [NIC_PORTS-1:0]                                 cfg_eth_rst;
   rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
   logic [NIC_PORTS-1:0]                                 rx_busy;
+  logic [NIC_PORTS-1:0]                                 flow_cmd_valid;
+  flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -319,18 +321,20 @@ module nic_top
   assign sfp_tx_fault = {sfp_2_tx_fault, sfp_1_tx_fault};
 
   nic_regs nic_regs_inst (
-      .axi_clk       (axi_aclk),
-      .axi_rst       (axi_rst),
-      .s_axil        (nic_axil),
-      .eth_clk       (rx_usrclk),
-      .eth_rst       (cfg_eth_rst),
-      .status_i      (status),
-      .rx_drops_i    (rx_drops),
-      .rx_busy_i     (rx_busy),
-      .rss_key_o     (rss_key),
-      .udp_ports_en_o(udp_ports_en),
-      .reta_o        (reta),
-      .rx_chan_mask_o(rx_chan_mask)
+      .axi_clk         (axi_aclk),
+      .axi_rst         (axi_rst),
+      .s_axil          (nic_axil),
+      .eth_clk         (rx_usrclk),
+      .eth_rst         (cfg_eth_rst),
+      .status_i        (status),
+      .rx_drops_i      (rx_drops),
+      .rx_busy_i       (rx_busy),
+      .rss_key_o       (rss_key),
+      .udp_ports_en_o  (udp_ports_en),
+      .reta_o          (reta),
+      .rx_chan_mask_o  (rx_chan_mask),
+      .flow_cmd_valid_o(flow_cmd_valid),
+      .flow_cmd_o      (flow_cmd)
   );
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port_rx
@@ -470,6 +474,9 @@ module nic_top
         .rss_key_i       (rss_key[p]),
         .udp_ports_en_i  (udp_ports_en[p]),
         .reta_i          (reta[p]),
+        .flow_rst        (cfg_eth_rst[p]),
+        .flow_cmd_valid_i(flow_cmd_valid[p]),
+        .flow_cmd_i      (flow_cmd[p]),
         .locked_o        (rx_locked[p]),
         .bitslip_o       (rx_bitslip[p]),
         .overflow_drops_o(rx_drops[p].overflow),

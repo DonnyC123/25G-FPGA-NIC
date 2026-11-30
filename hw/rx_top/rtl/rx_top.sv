@@ -22,6 +22,9 @@ module rx_top
   input  logic [RSS_KEY_W-1:0]                  rss_key_i,
   input  logic                                  udp_ports_en_i,
   input  logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_i,
+  input  logic                                  flow_rst,
+  input  logic                                  flow_cmd_valid_i,
+  input  flow_cmd_t                             flow_cmd_i,
 
   output logic                                  locked_o,
   output logic                                  bitslip_o,
@@ -88,15 +91,18 @@ module rx_top
   );
 
   rx_rss rx_rss_inst (
-      .clk           (eth_clk),
-      .rst           (eth_rst),
-      .eth_stream_i  (pcs_stream),
-      .rss_key_i     (rss_key_i),
-      .udp_ports_en_i(udp_ports_en_i),
-      .reta_i        (reta_i),
-      .eth_stream_o  (eth_stream),
-      .rss_valid_o   (),
-      .rss_o         (rss)
+      .clk             (eth_clk),
+      .rst             (eth_rst),
+      .eth_stream_i    (pcs_stream),
+      .rss_key_i       (rss_key_i),
+      .udp_ports_en_i  (udp_ports_en_i),
+      .reta_i          (reta_i),
+      .flow_rst        (flow_rst),
+      .flow_cmd_valid_i(flow_cmd_valid_i),
+      .flow_cmd_i      (flow_cmd_i),
+      .eth_stream_o    (eth_stream),
+      .rss_valid_o     (),
+      .rss_o           (rss)
   );
 
   rx_csum rx_csum_inst (

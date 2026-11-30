@@ -31,6 +31,16 @@ package nic_regs_pkg;
   localparam int RX_DROPS_WORDS         = 3;
   localparam int REG_RX_BUSY_OFF        = REG_RX_DROPS_OFF + RX_DROPS_WORDS * NIC_REGS_WORD_BYTES;
 
+  localparam int FLOW_TUPLE_WORDS       = RSS_TUPLE_W / NIC_REGS_DATA_W;
+  localparam int REG_FLOW_TUPLE_OFF     = 'h0A0;
+  localparam int REG_FLOW_CMD_OFF       = REG_FLOW_TUPLE_OFF + FLOW_TUPLE_WORDS * NIC_REGS_WORD_BYTES;
+  localparam int FLOW_CMD_IDX_OFF       = 0;
+  localparam int FLOW_CMD_CHAN_OFF      = 8;
+  localparam int FLOW_CMD_PROTO_OFF     = 16;
+  localparam int FLOW_CMD_V6_BIT        = 29;
+  localparam int FLOW_CMD_FLUSH_BIT     = 30;
+  localparam int FLOW_CMD_VALID_BIT     = 31;
+
   typedef struct packed {
     logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0]         reta;
     logic [RSS_KEY_WORDS-1:0][NIC_REGS_DATA_W-1:0] key;
@@ -64,5 +74,7 @@ package nic_regs_pkg;
   } rx_drops_t;
 
   typedef logic [RX_DROPS_WORDS-1:0][NIC_REGS_DATA_W-1:0] rx_drops_words_t;
+
+  typedef logic [FLOW_TUPLE_WORDS-1:0][NIC_REGS_DATA_W-1:0] flow_tuple_words_t;
 
 endpackage

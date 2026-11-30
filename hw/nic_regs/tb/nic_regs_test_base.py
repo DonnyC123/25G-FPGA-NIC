@@ -1,6 +1,7 @@
 from typing import Self
 
-from cocotb.triggers import ReadOnly, RisingEdge
+import cocotb
+from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge
 
 from hw.common.pkg import nic_regs_pkg as regs
 from hw.common.pkg import rss_pkg as pkg
@@ -19,6 +20,35 @@ VERSION_IDX = regs.REG_VERSION_OFF // WORD_BYTES
 CTRL_IDX = regs.REG_RSS_CTRL_OFF // WORD_BYTES
 KEY_IDX = regs.REG_RSS_KEY_OFF // WORD_BYTES
 RETA_IDX = regs.REG_RETA_OFF // WORD_BYTES
+TUPLE_IDX = regs.REG_FLOW_TUPLE_OFF // WORD_BYTES
+FLOW_IDLE_POLLS = 64
+
+
+def pack_fields(widths: tuple[tuple[str, int], ...], **fields: int) -> int:
+    value = 0
+    for name, width in widths:
+        value = (value << width) | (fields[name] & ((1 << width) - 1))
+    return value
+
+
+def expected_flow_cmd(words: list[int], cmd_word: int) -> int:
+    addr_ports = 0
+    for word in words:
+        addr_ports = (addr_ports << regs.NIC_REGS_DATA_W) | word
+    key = pack_fields(
+        pkg.flow_key_t.WIDTHS,
+        ip_v6=cmd_word >> regs.FLOW_CMD_V6_BIT,
+        l4_proto=cmd_word >> regs.FLOW_CMD_PROTO_OFF,
+        addr_ports=addr_ports,
+    )
+    entry = pack_fields(pkg.flow_entry_t.WIDTHS, key=key, chan=cmd_word >> regs.FLOW_CMD_CHAN_OFF)
+    return pack_fields(
+        pkg.flow_cmd_t.WIDTHS,
+        flush=cmd_word >> regs.FLOW_CMD_FLUSH_BIT,
+        valid=cmd_word >> regs.FLOW_CMD_VALID_BIT,
+        idx=cmd_word >> regs.FLOW_CMD_IDX_OFF,
+        entry=entry,
+    )
 
 
 def default_key_words() -> list[int]:
@@ -44,6 +74,8 @@ class NicRegsModel:
             self.regs[KEY_IDX + k] = word
         for k in range(regs.RETA_WORDS):
             self.regs[RETA_IDX + k] = 0
+        for k in range(regs.FLOW_TUPLE_WORDS):
+            self.regs[TUPLE_IDX + k] = 0
 
     def write(self, offset: int, data: int, strb: int) -> None:
         idx = (offset // WORD_BYTES) & IDX_MASK
@@ -81,13 +113,31 @@ class NicRegsTestBase:
         self.dut = dut
         self.axil = Axi4LiteMaster(dut, dut.axi_clk)
         self.model = NicRegsModel()
+        self.flow_cmds: list[int] = []
 
     @classmethod
     async def start(cls, dut, eth_period_ps: int = ETH_PERIOD_PS) -> Self:
         tb = cls(dut)
         dut.rx_busy_i.value = 0
         await initialize_tb(dut, {"axi_clk": AXI_PERIOD_PS, "eth_clk": eth_period_ps})
+        cocotb.start_soon(tb.collect_flow_cmds())
         return tb
+
+    async def collect_flow_cmds(self) -> None:
+        while True:
+            await RisingEdge(self.dut.eth_clk)
+            await ReadOnly()
+            if self.dut.flow_cmd_valid_o.value:
+                self.flow_cmds.append(int(self.dut.flow_cmd_o.value))
+
+    async def wait_flow_idle(self, port: int) -> None:
+        offset = port * regs.NIC_REGS_PORT_STRIDE + regs.REG_FLOW_CMD_OFF
+        for _ in range(FLOW_IDLE_POLLS):
+            busy, _ = await self.axil.read(offset)
+            if not busy:
+                await ClockCycles(self.dut.eth_clk, SETTLE_CYCLES)
+                return
+        raise AssertionError(f"port {port} flow command stuck busy")
 
     async def write(self, offset: int, data: int, strb: int = 0xF) -> None:
         resp = await self.axil.write(offset, data, strb)

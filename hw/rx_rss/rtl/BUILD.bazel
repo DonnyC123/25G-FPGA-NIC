@@ -1,10 +1,22 @@
 load("@rules_verilog//verilog:defs.bzl", "verilog_library")
 
 verilog_library(
+    name = "rx_flow_table",
+    srcs = ["rx_flow_table.sv"],
+    deps = [
+        "//hw/common/pkg:parser_pkg",
+        "//hw/common/pkg:pcs_pkg",
+        "//hw/common/pkg:rss_pkg",
+        "//hw/rtl_utils:bram",
+    ],
+)
+
+verilog_library(
     name = "rx_rss",
     srcs = ["rx_rss.sv"],
     visibility = ["//visibility:public"],
     deps = [
+        ":rx_flow_table",
         "//hw/common/pkg:parser_pkg",
         "//hw/common/pkg:pcs_pkg",
         "//hw/common/pkg:rss_pkg",

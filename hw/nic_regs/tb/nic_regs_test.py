@@ -3,7 +3,7 @@ import random
 import cocotb
 
 from hw.common.pkg import nic_regs_pkg as regs
-from hw.nic_regs.tb.nic_regs_test_base import WORD_BYTES, NicRegsTestBase
+from hw.nic_regs.tb.nic_regs_test_base import WORD_BYTES, NicRegsTestBase, expected_flow_cmd
 
 KEY_OFFSETS = [regs.REG_RSS_KEY_OFF + WORD_BYTES * k for k in range(regs.RSS_KEY_WORDS)]
 RETA_OFFSETS = [regs.REG_RETA_OFF + WORD_BYTES * k for k in range(regs.RETA_WORDS)]
@@ -73,6 +73,25 @@ async def test_rx_busy(dut) -> None:
         for p in range(regs.NIC_PORTS):
             data, _ = await tb.axil.read(p * regs.NIC_REGS_PORT_STRIDE + regs.REG_RX_BUSY_OFF)
             assert data == busy >> p & 1, f"port {p} busy {data}, want {busy >> p & 1}"
+
+
+@cocotb.test()
+async def test_flow_cmd(dut) -> None:
+    tb = await NicRegsTestBase.start(dut)
+    expected = []
+    for _ in range(20):
+        words = [random.getrandbits(32) for _ in range(regs.FLOW_TUPLE_WORDS)]
+        for k, word in enumerate(words):
+            await tb.write(regs.REG_FLOW_TUPLE_OFF + WORD_BYTES * k, word)
+        cmd_word = random.getrandbits(32)
+        await tb.wait_flow_idle(0)
+        await tb.axil.write(regs.REG_FLOW_CMD_OFF, cmd_word)
+        expected.append(expected_flow_cmd(words, cmd_word))
+    await tb.wait_flow_idle(0)
+    await tb.axil.write(regs.NIC_REGS_PORT_STRIDE + regs.REG_FLOW_CMD_OFF, random.getrandbits(32))
+    await tb.wait_flow_idle(1)
+    assert tb.flow_cmds == expected, f"got {len(tb.flow_cmds)} commands, want {len(expected)}"
+    await tb.check_all_reads()
 
 
 @cocotb.test()

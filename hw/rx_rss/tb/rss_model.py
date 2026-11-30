@@ -102,6 +102,66 @@ def pack_reta(reta: list[int]) -> int:
     return sum(queue << (rss_pkg.RSS_QUEUE_W * i) for i, queue in enumerate(reta))
 
 
+@dataclass(frozen=True)
+class FlowKey:
+    ip_v6: int
+    l4_proto: int
+    addr_ports: bytes
+
+
+@dataclass(frozen=True)
+class FlowCmd:
+    idx: int
+    key: FlowKey
+    chan: int
+    valid: bool = True
+    flush: bool = False
+
+
+def flow_key(result: ParseResult) -> FlowKey:
+    data = result.src_addr + result.dst_addr
+    if result.ports is not None:
+        data += struct.pack(">HH", *result.ports)
+    return FlowKey(int(result.ip_v6), result.l4_proto or 0, data.ljust(rss_pkg.RSS_TUPLE_BYTES, b"\0"))
+
+
+def flow_idx(key: FlowKey) -> int:
+    idx = key.l4_proto
+    for byte in key.addr_ports:
+        idx ^= byte
+    return idx & (rss_pkg.FLOW_ENTRIES - 1)
+
+
+def pack_fields(widths: tuple[tuple[str, int], ...], **fields: int) -> int:
+    value = 0
+    for name, width in widths:
+        value = (value << width) | (fields[name] & ((1 << width) - 1))
+    return value
+
+
+def pack_flow_cmd(cmd: FlowCmd) -> int:
+    key = pack_fields(
+        rss_pkg.flow_key_t.WIDTHS,
+        ip_v6=cmd.key.ip_v6,
+        l4_proto=cmd.key.l4_proto,
+        addr_ports=int.from_bytes(cmd.key.addr_ports, "big"),
+    )
+    entry = pack_fields(rss_pkg.flow_entry_t.WIDTHS, key=key, chan=cmd.chan)
+    return pack_fields(
+        rss_pkg.flow_cmd_t.WIDTHS, flush=int(cmd.flush), valid=int(cmd.valid), idx=cmd.idx, entry=entry
+    )
+
+
+def steer(rss: RssResult, result: ParseResult, flows: dict[int, FlowCmd]) -> RssResult:
+    if rss.hash_type is HashType.NONE:
+        return rss
+    key = flow_key(result)
+    entry = flows.get(flow_idx(key))
+    if entry is None or entry.key != key:
+        return rss
+    return RssResult(rss.hash_type, rss.hash, entry.chan)
+
+
 class RxRssModel(GenericModel):
     def __init__(self) -> None:
         super().__init__()
@@ -110,11 +170,21 @@ class RxRssModel(GenericModel):
 
     def expected(self) -> list[tuple]:
         reta = [0] * rss_pkg.RETA_SIZE
+        flows: dict[int, FlowCmd] = {}
         events: list[tuple] = []
         for item in frames(self.items):
             if isinstance(item, RetaTable):
                 reta = list(item.queues)
                 continue
-            rss = expected_rss(parse(item), self.key, self.udp_ports_en, reta)
+            if isinstance(item, FlowCmd):
+                if item.flush:
+                    flows.clear()
+                elif item.valid:
+                    flows[item.idx] = item
+                else:
+                    flows.pop(item.idx, None)
+                continue
+            result = parse(item)
+            rss = steer(expected_rss(result, self.key, self.udp_ports_en, reta), result, flows)
             events.append((item, rss))
         return events

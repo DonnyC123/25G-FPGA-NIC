@@ -1,4 +1,5 @@
 package rss_pkg;
+  import parser_pkg::IP_PROTO_W;
   import parser_pkg::IPV6_ADDR_LEN;
   import parser_pkg::PORTS_BYTES;
   import parser_pkg::RX_PARSE_LATENCY;
@@ -17,6 +18,8 @@ package rss_pkg;
   localparam int                   RETA_ADDR_W     = $clog2(RETA_SIZE);
   localparam int                   RSS_STAGES      = 4;
   localparam int                   RX_RSS_LATENCY  = RX_PARSE_LATENCY + RSS_STAGES;
+  localparam int                   FLOW_IDX_W      = 8;
+  localparam int                   FLOW_ENTRIES    = 1 << FLOW_IDX_W;
 
   typedef enum logic [1:0] {
     RSS_HASH_NONE,
@@ -29,5 +32,23 @@ package rss_pkg;
     logic [RSS_HASH_W-1:0]  hash;
     logic [RSS_QUEUE_W-1:0] rx_queue;
   } rss_meta_t;
+
+  typedef struct packed {
+    logic                   ip_v6;
+    logic [IP_PROTO_W-1:0]  l4_proto;
+    logic [RSS_TUPLE_W-1:0] addr_ports;
+  } flow_key_t;
+
+  typedef struct packed {
+    flow_key_t              key;
+    logic [RSS_QUEUE_W-1:0] chan;
+  } flow_entry_t;
+
+  typedef struct packed {
+    logic                  flush;
+    logic                  valid;
+    logic [FLOW_IDX_W-1:0] idx;
+    flow_entry_t           entry;
+  } flow_cmd_t;
 
 endpackage
