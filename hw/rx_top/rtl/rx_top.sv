@@ -37,6 +37,7 @@ module rx_top
   output logic                                  crc_drop_o,
   output logic                                  fifo_cancel_o,
 
+  output logic [RX_META_BYTE_W-1:0]             queue_o,
          axi_stream_if.master                   m_axi
 );
 
@@ -204,6 +205,7 @@ module rx_top
       .eth_stream_i(fifo_stream),
       .meta_i      (meta),
       .cancel_o    (fifo_cancel),
+      .queue_o     (queue_o),
       .m_axi       (m_axi)
   );
 

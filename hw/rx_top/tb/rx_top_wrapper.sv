@@ -58,6 +58,7 @@ module rx_top_wrapper
       .pcs_stream_o    (),
       .crc_drop_o      (),
       .fifo_cancel_o   (),
+      .queue_o         (),
       .m_axi           (m_axi)
   );
 

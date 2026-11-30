@@ -1,26 +1,27 @@
 module rx_queue_xbar
   import nic_regs_pkg::*;
-  import rx_meta_pkg::*;
+  import rx_meta_pkg::RX_META_BYTE_W;
 #(
   parameter  int DATA_W = 256,
   localparam int MASK_W = DATA_W / 8
 ) (
-  input  logic                                            clk,
-  input  logic          [NIC_PORTS-1:0]                   rst,
+  input  logic                                                    clk,
+  input  logic          [NIC_PORTS-1:0]                           rst,
 
-  input  logic          [NIC_PORTS-1:0][DATA_W-1:0]       data_i,
-  input  logic          [NIC_PORTS-1:0][MASK_W-1:0]       mask_i,
-  input  logic          [NIC_PORTS-1:0]                   last_i,
-  input  logic          [NIC_PORTS-1:0]                   valid_i,
-  output logic          [NIC_PORTS-1:0]                   ready_o,
-  input  rx_chan_mask_t [NIC_PORTS-1:0]                   chan_mask_i,
-  output logic          [NIC_PORTS-1:0]                   busy_o,
+  input  logic          [NIC_PORTS-1:0][DATA_W-1:0]               data_i,
+  input  logic          [NIC_PORTS-1:0][MASK_W-1:0]               mask_i,
+  input  logic          [NIC_PORTS-1:0]                           last_i,
+  input  logic          [NIC_PORTS-1:0]                           valid_i,
+  output logic          [NIC_PORTS-1:0]                           ready_o,
+  input  logic          [NIC_PORTS-1:0][RX_META_BYTE_W-1:0]       queue_i,
+  input  rx_chan_mask_t [NIC_PORTS-1:0]                           chan_mask_i,
+  output logic          [NIC_PORTS-1:0]                           busy_o,
 
-  output logic          [NIC_RX_CHANNELS-1:0][DATA_W-1:0] data_o,
-  output logic          [NIC_RX_CHANNELS-1:0][MASK_W-1:0] mask_o,
-  output logic          [NIC_RX_CHANNELS-1:0]             last_o,
-  output logic          [NIC_RX_CHANNELS-1:0]             valid_o,
-  input  logic          [NIC_RX_CHANNELS-1:0]             ready_i
+  output logic          [NIC_RX_CHANNELS-1:0][DATA_W-1:0]         data_o,
+  output logic          [NIC_RX_CHANNELS-1:0][MASK_W-1:0]         mask_o,
+  output logic          [NIC_RX_CHANNELS-1:0]                     last_o,
+  output logic          [NIC_RX_CHANNELS-1:0]                     valid_o,
+  input  logic          [NIC_RX_CHANNELS-1:0]                     ready_i
 );
 
   rx_chan_mask_t                 claimed;
@@ -50,7 +51,7 @@ module rx_queue_xbar
     rx_queue_demux rx_queue_demux_inst (
         .clk        (clk),
         .rst        (rst[p]),
-        .queue_i    (data_i[p][RX_META_QUEUE_OFF*RX_META_BYTE_W+:RX_META_BYTE_W]),
+        .queue_i    (queue_i[p]),
         .valid_i    (valid_i[p]),
         .last_i     (last_i[p]),
         .ready_o    (ready_o[p]),

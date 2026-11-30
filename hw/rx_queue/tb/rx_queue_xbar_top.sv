@@ -1,5 +1,6 @@
 module rx_queue_xbar_top
   import nic_regs_pkg::*;
+  import rx_meta_pkg::*;
 #(
   parameter int AXI_DATA_W = 256
 ) (
@@ -35,6 +36,8 @@ module rx_queue_xbar_top
       .last_i     ({s_axi_1.last, s_axi_0.last}),
       .valid_i    ({s_axi_1.valid, s_axi_0.valid}),
       .ready_o    (ready),
+      .queue_i    ({s_axi_1.data[RX_META_QUEUE_OFF*RX_META_BYTE_W+:RX_META_BYTE_W],
+                    s_axi_0.data[RX_META_QUEUE_OFF*RX_META_BYTE_W+:RX_META_BYTE_W]}),
       .chan_mask_i({chan_mask_1_i, chan_mask_0_i}),
       .busy_o     (busy_o),
       .data_o     (data),

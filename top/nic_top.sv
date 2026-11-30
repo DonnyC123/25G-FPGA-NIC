@@ -1,6 +1,7 @@
 module nic_top
   import rss_pkg::*;
   import nic_regs_pkg::*;
+  import rx_meta_pkg::RX_META_BYTE_W;
 #(
   parameter int SCRAMBLER_BYPASS = 0
 ) (
@@ -65,6 +66,7 @@ module nic_top
   logic [NIC_PORTS-1:0]                                 port_rx_last;
   logic [NIC_PORTS-1:0]                                 port_rx_valid;
   logic [NIC_PORTS-1:0]                                 port_rx_ready;
+  logic [NIC_PORTS-1:0][RX_META_BYTE_W-1:0]             port_rx_queue;
   logic [NIC_RX_CHANNELS-1:0][AXI_DATA_W-1:0]           c2h_data;
   logic [NIC_RX_CHANNELS-1:0][AXI_MASK_W-1:0]           c2h_mask;
   logic [NIC_RX_CHANNELS-1:0]                           c2h_last;
@@ -357,6 +359,7 @@ module nic_top
       .last_i     (port_rx_last),
       .valid_i    (port_rx_valid),
       .ready_o    (port_rx_ready),
+      .queue_i    (port_rx_queue),
       .chan_mask_i(rx_chan_mask),
       .busy_o     (rx_busy),
       .data_o     (c2h_data),
@@ -485,6 +488,7 @@ module nic_top
         .pcs_stream_o    (),
         .crc_drop_o      (),
         .fifo_cancel_o   (),
+        .queue_o         (port_rx_queue[p]),
         .m_axi           (rx_axi_stream[p])
     );
 

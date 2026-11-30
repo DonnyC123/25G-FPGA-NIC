@@ -4,14 +4,15 @@ module rx_fifo_ctrl
 #(
   parameter int FIFO_DEPTH = 64
 ) (
-  input  logic                s_clk,
-  input  logic                s_rst,
-  input  logic                m_clk,
-  input  logic                m_rst,
-  input  rx_eth_stream_t      eth_stream_i,
-  input  rx_meta_t            meta_i,
-  output logic                cancel_o,
-         axi_stream_if.master m_axi
+  input  logic                                     s_clk,
+  input  logic                                     s_rst,
+  input  logic                                     m_clk,
+  input  logic                                     m_rst,
+  input  rx_eth_stream_t                           eth_stream_i,
+  input  rx_meta_t                                 meta_i,
+  output logic                                     cancel_o,
+  output logic                [RX_META_BYTE_W-1:0] queue_o,
+         axi_stream_if.master                      m_axi
 );
 
   localparam int OUTPUT_SCALE    = m_axi.DATA_W / ETH_DATA_W;
@@ -114,6 +115,7 @@ module rx_fifo_ctrl
   );
 
   assign cancel_o = revert_data;
+  assign queue_o  = out_meta.rx_queue;
 
   always_comb begin
     send_meta_d    = send_meta_q;
