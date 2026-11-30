@@ -34,7 +34,8 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 		struct xdma_result* res = &rx_ring->hw_res_ring_virt[*ci];
 		struct xdma_rx_buffer_info* bi = &rx_ring->sw_ring[*ci];
 
-		if (!res->status)
+		u32 status = le32_to_cpu(READ_ONCE(res->status));
+		if (!status)
 			break;
 
 		dma_rmb();
@@ -46,6 +47,14 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 		bi->dma = 0;
 
 		*ci = (*ci + 1) % rx_ring->count;
+
+		bool eop = status & RX_STATUS_EOP;
+		if (unlikely(!eop || rx_ring->discard)) {
+			rx_ring->discard = !eop;
+			errors++;
+			page_pool_recycle_direct(rx_ring->page_pool, page);
+			continue;
+		}
 
 		if (unlikely(dma_len < sizeof(struct eth_rx_meta) + ETH_HLEN + ETH_FCS_LEN ||
 			     dma_len > rx_ring->buffer_len)) {
@@ -545,6 +554,7 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 		stats->rx_packets += packets;
 		stats->rx_bytes += bytes;
 		stats->rx_errors += errors;
+		stats->rx_length_errors += errors;
 		stats->rx_dropped += dropped;
 	}
 

@@ -343,4 +343,5 @@ void rx_ring_down(struct xdma_rx_ring* rx_ring) {
 	memset(rx_ring->hw_res_ring_virt, 0, sizeof(*rx_ring->hw_res_ring_virt) * rx_ring->count);
 	rx_ring->driver_pi = 0;
 	rx_ring->driver_ci = 0;
+	rx_ring->discard = false;
 }

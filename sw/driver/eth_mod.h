@@ -174,6 +174,8 @@ struct xdma_rx_ring {
 	u32 driver_ci;
 	// Driver's "Producer" Index: Next slot to post a new, empty buffer.
 	u32 driver_pi;
+	// Frames fit one buffer, so drop results through the next EOP after a !EOP one
+	bool discard;
 
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* c2h_engine;
