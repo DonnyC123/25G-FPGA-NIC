@@ -118,14 +118,175 @@ static int eth_set_channels(struct net_device* net_dev, struct ethtool_channels*
 	return rv;
 }
 
+// Both specs start with the addrs and ports in the order the hw keys on, then tos or tclass
+static size_t eth_spec_tuple_len(bool ip_v6) {
+	return ip_v6 ? offsetof(struct ethtool_tcpip6_spec, tclass) : offsetof(struct ethtool_tcpip4_spec, tos);
+}
+
+// The hw matches exactly, so every addr and port must be given in full
+static int eth_flow_from_spec(const struct ethtool_rx_flow_spec* fs, struct eth_flow* flow) {
+	switch (fs->flow_type) {
+	case TCP_V4_FLOW:
+	case UDP_V4_FLOW:
+		if (fs->m_u.tcp_ip4_spec.tos)
+			return -EOPNOTSUPP;
+		break;
+	case TCP_V6_FLOW:
+	case UDP_V6_FLOW:
+		if (fs->m_u.tcp_ip6_spec.tclass)
+			return -EOPNOTSUPP;
+		flow->ip_v6 = true;
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	size_t len = eth_spec_tuple_len(flow->ip_v6);
+	if (memchr_inv(&fs->m_u, 0xff, len))
+		return -EOPNOTSUPP;
+
+	memcpy(flow->addr_ports, &fs->h_u, len);
+	flow->l4_proto = fs->flow_type == TCP_V4_FLOW || fs->flow_type == TCP_V6_FLOW ? IPPROTO_TCP : IPPROTO_UDP;
+	return 0;
+}
+
+static void eth_flow_to_spec(const struct eth_flow* flow, struct ethtool_rx_flow_spec* fs) {
+	size_t len = eth_spec_tuple_len(flow->ip_v6);
+	bool tcp = flow->l4_proto == IPPROTO_TCP;
+
+	if (flow->ip_v6)
+		fs->flow_type = tcp ? TCP_V6_FLOW : UDP_V6_FLOW;
+	else
+		fs->flow_type = tcp ? TCP_V4_FLOW : UDP_V4_FLOW;
+
+	memset(&fs->h_u, 0, sizeof(fs->h_u));
+	memset(&fs->m_u, 0, sizeof(fs->m_u));
+	memcpy(&fs->h_u, flow->addr_ports, len);
+	memset(&fs->m_u, 0xff, len);
+	fs->ring_cookie = flow->rxq;
+}
+
+// The slot is the hash of the flow, so a rule only takes the location the hw would look in
+static int eth_flow_rule_add(struct net_device_priv* xndev, struct ethtool_rx_flow_spec* fs) {
+	struct eth_flow flow = {.valid = true, .manual = true};
+	u64 ring = ethtool_get_flow_spec_ring(fs->ring_cookie);
+
+	if (!(xndev->net_dev->features & NETIF_F_NTUPLE))
+		return -EOPNOTSUPP;
+	if (fs->ring_cookie == RX_CLS_FLOW_DISC || ethtool_get_flow_spec_ring_vf(fs->ring_cookie) ||
+	    ring >= xndev->num_rx_queues)
+		return -EINVAL;
+
+	int rv = eth_flow_from_spec(fs, &flow);
+	if (rv)
+		return rv;
+
+	flow.rxq = ring;
+	u8 idx = eth_flow_idx(&flow);
+	if (!(fs->location & RX_CLS_LOC_SPECIAL) && fs->location != idx)
+		return -EINVAL;
+
+	struct eth_flow* slot = &xndev->flows[idx];
+
+	spin_lock_bh(&xndev->flow_lock);
+	if (slot->manual && !eth_flow_same_key(slot, &flow))
+		rv = -EBUSY;
+	else
+		rv = eth_flow_write(xndev, idx, &flow);
+	if (!rv)
+		*slot = flow;
+	spin_unlock_bh(&xndev->flow_lock);
+
+	fs->location = idx;
+	return rv;
+}
+
+static int eth_flow_rule_del(struct net_device_priv* xndev, u32 loc) {
+	int rv = -ENOENT;
+
+	if (loc >= NIC_FLOW_ENTRIES)
+		return -EINVAL;
+
+	struct eth_flow* slot = &xndev->flows[loc];
+
+	spin_lock_bh(&xndev->flow_lock);
+	if (slot->manual) {
+		slot->valid = false;
+		rv = eth_flow_write(xndev, loc, slot);
+		memset(slot, 0, sizeof(*slot));
+	}
+	spin_unlock_bh(&xndev->flow_lock);
+	return rv;
+}
+
+static int eth_flow_rule_get(struct net_device_priv* xndev, struct ethtool_rx_flow_spec* fs) {
+	int rv = -ENOENT;
+
+	if (fs->location >= NIC_FLOW_ENTRIES)
+		return -EINVAL;
+
+	spin_lock_bh(&xndev->flow_lock);
+	if (xndev->flows[fs->location].manual) {
+		eth_flow_to_spec(&xndev->flows[fs->location], fs);
+		rv = 0;
+	}
+	spin_unlock_bh(&xndev->flow_lock);
+	return rv;
+}
+
+// The stack uses this list to refuse an ethtool -L that would drop a rule's queue
+static int eth_flow_rule_list(struct net_device_priv* xndev, struct ethtool_rxnfc* info, u32* rule_locs) {
+	u32 count = 0;
+	int rv = 0;
+
+	spin_lock_bh(&xndev->flow_lock);
+	for (int idx = 0; idx < NIC_FLOW_ENTRIES; idx++) {
+		if (!xndev->flows[idx].manual)
+			continue;
+		if (rule_locs && count == info->rule_cnt) {
+			rv = -EMSGSIZE;
+			break;
+		}
+		if (rule_locs)
+			rule_locs[count] = idx;
+		count++;
+	}
+	spin_unlock_bh(&xndev->flow_lock);
+
+	info->rule_cnt = count;
+	info->data = rule_locs ? NIC_FLOW_ENTRIES : NIC_FLOW_ENTRIES | RX_CLS_LOC_SPECIAL;
+	return rv;
+}
+
 static int eth_get_rxnfc(struct net_device* net_dev, struct ethtool_rxnfc* info, u32* rule_locs) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 
-	if (info->cmd != ETHTOOL_GRXRINGS)
+	switch (info->cmd) {
+	case ETHTOOL_GRXRINGS:
+		info->data = xndev->num_rx_queues;
+		return 0;
+	case ETHTOOL_GRXCLSRLCNT:
+		return eth_flow_rule_list(xndev, info, NULL);
+	case ETHTOOL_GRXCLSRLALL:
+		return eth_flow_rule_list(xndev, info, rule_locs);
+	case ETHTOOL_GRXCLSRULE:
+		return eth_flow_rule_get(xndev, &info->fs);
+	default:
 		return -EOPNOTSUPP;
+	}
+}
 
-	info->data = xndev->num_rx_queues;
-	return 0;
+static int eth_set_rxnfc(struct net_device* net_dev, struct ethtool_rxnfc* info) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+
+	switch (info->cmd) {
+	case ETHTOOL_SRXCLSRLINS:
+		return eth_flow_rule_add(xndev, &info->fs);
+	case ETHTOOL_SRXCLSRLDEL:
+		return eth_flow_rule_del(xndev, info->fs.location);
+	default:
+		return -EOPNOTSUPP;
+	}
 }
 
 static u32 eth_get_rxfh_indir_size(struct net_device* net_dev) {
@@ -166,6 +327,7 @@ const struct ethtool_ops eth_ethtool_ops = {
 	.get_channels = eth_get_channels,
 	.set_channels = eth_set_channels,
 	.get_rxnfc = eth_get_rxnfc,
+	.set_rxnfc = eth_set_rxnfc,
 	.get_rxfh_indir_size = eth_get_rxfh_indir_size,
 	.get_rxfh_key_size = eth_get_rxfh_key_size,
 	.get_rxfh = eth_get_rxfh,

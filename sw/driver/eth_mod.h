@@ -244,6 +244,8 @@ struct eth_flow {
 	u8 l4_proto;
 	bool ip_v6;
 	bool valid;
+	// Added with ethtool -N: aRFS and expiry leave it alone, and it survives close
+	bool manual;
 	u16 rxq;
 	u32 flow_id;
 };
@@ -321,9 +323,15 @@ void eth_rss_init(struct net_device_priv* xndev);
 void eth_rx_chans_write(struct net_device_priv* xndev, bool enable);
 int eth_set_rx_queues(struct net_device_priv* xndev, int count);
 
-// eth_arfs.c
+// eth_flow.c
+u8 eth_flow_idx(const struct eth_flow* flow);
+bool eth_flow_same_key(const struct eth_flow* a, const struct eth_flow* b);
+int eth_flow_write(struct net_device_priv* xndev, u8 idx, const struct eth_flow* flow);
+void eth_flow_flush(struct net_device_priv* xndev, bool manual);
+void eth_flow_restore(struct net_device_priv* xndev);
 void eth_flow_init(struct net_device_priv* xndev);
-void eth_flow_flush(struct net_device_priv* xndev);
+
+// eth_arfs.c
 void eth_flow_expire(struct net_device_priv* xndev);
 int eth_rx_rmap_init(struct net_device_priv* xndev);
 void eth_rx_rmap_free(struct net_device_priv* xndev);

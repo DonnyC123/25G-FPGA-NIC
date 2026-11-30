@@ -433,6 +433,7 @@ static int eth_up(struct net_device_priv* xndev) {
 
 	if (eth_rx_rmap_init(xndev))
 		netdev_warn(xndev->net_dev, "no rx cpu rmap, aRFS is off\n");
+	eth_flow_restore(xndev);
 
 	eth_rx_chans_write(xndev, true);
 	netif_start_queue(xndev->net_dev);
@@ -542,7 +543,7 @@ int eth_close(struct net_device* net_dev) {
 
 	eth_rx_quiesce(xndev);
 	eth_rx_rmap_free(xndev);
-	eth_flow_flush(xndev);
+	eth_flow_flush(xndev, false);
 	for (int q = 0; q < xndev->num_rx_queues; q++)
 		rx_ring_down(xndev->rx_rings[q]);
 
@@ -609,10 +610,10 @@ static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
 	return eth_open(net_dev);
 }
 
-// Turning ntuple off stops aRFS, so drop the filters it left behind
+// Turning ntuple off stops aRFS and ethtool -N, so every filter goes
 static int eth_set_features(struct net_device* net_dev, netdev_features_t features) {
 	if ((net_dev->features & ~features) & NETIF_F_NTUPLE)
-		eth_flow_flush(netdev_priv(net_dev));
+		eth_flow_flush(netdev_priv(net_dev), true);
 	return 0;
 }
 
