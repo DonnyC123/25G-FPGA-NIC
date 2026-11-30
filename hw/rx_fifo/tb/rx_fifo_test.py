@@ -80,8 +80,9 @@ async def test_backpressure_cancels(dut) -> None:
 async def test_oversize_cancelled(dut) -> None:
     tb = await RxFifoTestBase.start(dut)
     seq = tb.sequence
-    fifo_bytes = int(dut.FIFO_DEPTH.value) * int(dut.M_DATA_W.value) // 8
-    await seq.add_frame(random.randbytes(fifo_bytes - 1))
+    row_bytes = int(dut.M_DATA_W.value) // 8
+    fifo_bytes = int(dut.FIFO_DEPTH.value) * row_bytes
+    await seq.add_frame(random.randbytes(fifo_bytes - row_bytes - 1))
     await seq.add_frame(random.randbytes(fifo_bytes))
     await seq.add_frame(random_frame(1, 200))
     await tb.finish()

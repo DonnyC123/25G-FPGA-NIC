@@ -60,7 +60,8 @@ module async_packet_fifo #(
   logic       [WORD_W-1:0]    fifo_mem          [FIFO_DEPTH*LANES];
   fifo_meta_t                 meta_mem          [FIFO_DEPTH];
 
-  logic                       full;
+  logic                       full_d;
+  logic                       full_q;
   logic                       empty;
   logic                       wr_en;
   logic                       rd_en;
@@ -92,12 +93,13 @@ module async_packet_fifo #(
   logic       [RD_DATA_W-1:0] rd_data_q;
 
   always_comb begin
-    full  = bin_to_gray(wr_addr_q) == (rd_addr_sync[SYNC_DEPTH-1] ^ FULL_GRAY_XOR);
-    empty = rd_addr_gray_q == commit_addr_sync[SYNC_DEPTH-1];
+    full_d = bin_to_gray(wr_addr_q) == (rd_addr_sync[SYNC_DEPTH-1] ^ FULL_GRAY_XOR) ||
+             bin_to_gray(addr_t'(wr_addr_q + 1)) == (rd_addr_sync[SYNC_DEPTH-1] ^ FULL_GRAY_XOR);
+    empty  = rd_addr_gray_q == commit_addr_sync[SYNC_DEPTH-1];
   end
 
   always_comb begin
-    wr_en      = valid_i && !full && !revert_i;
+    wr_en      = valid_i && !full_q && !revert_i;
     rd_en      = ready_i && !empty;
 
     wr_row_end = WR_DATA_W == ROW_W || commit_i || wr_lane_q == '1;
@@ -147,12 +149,14 @@ module async_packet_fifo #(
       commit_end_addr_q  <= '0;
       commit_addr_q      <= '0;
       commit_addr_gray_q <= '0;
+      full_q             <= 1'b0;
     end else begin
       wr_addr_q          <= wr_addr_d;
       wr_lane_q          <= wr_lane_d;
       commit_end_addr_q  <= commit_end_addr_d;
       commit_addr_q      <= commit_addr_d;
       commit_addr_gray_q <= bin_to_gray(commit_addr_d);
+      full_q             <= full_d;
     end
   end
 
@@ -227,7 +231,7 @@ module async_packet_fifo #(
   end
 
   always_comb begin
-    full_o       = full;
+    full_o       = full_q;
     valid_o      = !empty;
     data_o       = rd_data_q;
     last_bytes_o = RD_LAST_BYTES_W'(rd_meta_q.last_bytes);

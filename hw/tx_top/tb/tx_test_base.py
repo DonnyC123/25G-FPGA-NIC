@@ -48,7 +48,7 @@ class TxTestBase(
             monitor=TxTopMonitor,
             model=TxTopModel,
         )
-        self.max_frame = int(dut.FIFO_DEPTH.value) * AXI_WORD_BYTES - 1
+        self.max_frame = (int(dut.FIFO_DEPTH.value) - 1) * AXI_WORD_BYTES - 1
 
     @classmethod
     async def start(cls, dut, periods_ps: dict[str, int] | None = None) -> Self:

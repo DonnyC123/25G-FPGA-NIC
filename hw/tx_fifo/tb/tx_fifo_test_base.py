@@ -37,7 +37,7 @@ class TxFifoTestBase(
         self.ready_driver = AxiStreamReadyDriver(
             dut.tx_stream.ready, dut.eth_clk, ready_probability
         )
-        self.max_frame = int(dut.FIFO_DEPTH.value) * AXI_WORD_BYTES - 1
+        self.max_frame = (int(dut.FIFO_DEPTH.value) - 1) * AXI_WORD_BYTES - 1
 
     @classmethod
     async def start(cls, dut, ready_probability: float = 1.0) -> Self:
