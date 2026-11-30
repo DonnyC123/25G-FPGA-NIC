@@ -113,6 +113,7 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	for (int q = 0; q < ETH_MAX_RX_QUEUES; q++)
 		u64_stats_init(&xndev->rx_stats[q].syncp);
 	eth_rss_init(xndev);
+	eth_flow_init(xndev);
 
 	net_dev->netdev_ops = &netdev_ops;
 	net_dev->ethtool_ops = &eth_ethtool_ops;
@@ -128,6 +129,7 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	// rx features
 	net_dev->hw_features |= NETIF_F_RXCSUM | NETIF_F_RXHASH;
 	net_dev->features |= NETIF_F_RXCSUM | NETIF_F_RXHASH;
+	net_dev->hw_features |= NETIF_F_NTUPLE;
 
 	eth_hw_addr_set(net_dev, mac_addr);
 

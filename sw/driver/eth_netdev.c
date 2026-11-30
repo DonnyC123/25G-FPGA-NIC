@@ -431,6 +431,9 @@ static int eth_up(struct net_device_priv* xndev) {
 		goto err_rx;
 	}
 
+	if (eth_rx_rmap_init(xndev))
+		netdev_warn(xndev->net_dev, "no rx cpu rmap, aRFS is off\n");
+
 	eth_rx_chans_write(xndev, true);
 	netif_start_queue(xndev->net_dev);
 	return 0;
@@ -459,6 +462,8 @@ static void eth_link_timer(struct timer_list* t) {
 	struct net_device_priv* xndev = from_timer(xndev, t, link_timer);
 
 	eth_link_update(xndev);
+	if (xndev->net_dev->features & NETIF_F_NTUPLE)
+		eth_flow_expire(xndev);
 	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
 }
 
@@ -536,6 +541,8 @@ int eth_close(struct net_device* net_dev) {
 	}
 
 	eth_rx_quiesce(xndev);
+	eth_rx_rmap_free(xndev);
+	eth_flow_flush(xndev);
 	for (int q = 0; q < xndev->num_rx_queues; q++)
 		rx_ring_down(xndev->rx_rings[q]);
 
@@ -602,6 +609,13 @@ static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
 	return eth_open(net_dev);
 }
 
+// Turning ntuple off stops aRFS, so drop the filters it left behind
+static int eth_set_features(struct net_device* net_dev, netdev_features_t features) {
+	if ((net_dev->features & ~features) & NETIF_F_NTUPLE)
+		eth_flow_flush(netdev_priv(net_dev));
+	return 0;
+}
+
 const struct net_device_ops netdev_ops = {
 	.ndo_open = eth_open,
 	.ndo_stop = eth_close,
@@ -609,4 +623,6 @@ const struct net_device_ops netdev_ops = {
 	.ndo_change_mtu = eth_change_mtu,
 	.ndo_features_check = eth_features_check,
 	.ndo_get_stats64 = eth_get_stats64,
+	.ndo_set_features = eth_set_features,
+	.ndo_rx_flow_steer = eth_rx_flow_steer,
 };

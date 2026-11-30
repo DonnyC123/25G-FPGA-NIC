@@ -68,6 +68,15 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
 #define NIC_REG_RX_BUSY	     0x090
+#define NIC_REG_FLOW_TUPLE   0x0A0
+#define NIC_REG_FLOW_CMD     0x0C4
+#define FLOW_CMD_CHAN_SHIFT  8
+#define FLOW_CMD_PROTO_SHIFT 16
+#define FLOW_CMD_V6	     BIT(29)
+#define FLOW_CMD_FLUSH	     BIT(30)
+#define FLOW_CMD_VALID	     BIT(31)
+#define NIC_FLOW_ENTRIES     256
+#define NIC_FLOW_TUPLE_LEN   36
 #define NIC_STATUS_RX_LOCKED BIT(0)
 #define RSS_CTRL_CHAN_SHIFT  8
 #define RSS_CTRL_CHAN_MASK   (0xFU << RSS_CTRL_CHAN_SHIFT)
@@ -229,6 +238,16 @@ struct xdma_tx_ring {
 
 struct eth_pci_dev;
 
+// One hw flow table slot, keyed by the frame's addrs and ports as the hw parses them
+struct eth_flow {
+	u8 addr_ports[NIC_FLOW_TUPLE_LEN];
+	u8 l4_proto;
+	bool ip_v6;
+	bool valid;
+	u16 rxq;
+	u32 flow_id;
+};
+
 struct net_device_priv {
 	unsigned long magic;
 	struct pci_dev* pdev;
@@ -256,6 +275,10 @@ struct net_device_priv {
 
 	// Polls rx_locked to drive the carrier while the interface is up
 	struct timer_list link_timer;
+
+	// Mirrors the hw flow table; aRFS fills it from softirq
+	spinlock_t flow_lock;
+	struct eth_flow flows[NIC_FLOW_ENTRIES];
 };
 
 struct eth_pci_dev {
@@ -297,5 +320,13 @@ extern const struct ethtool_ops eth_ethtool_ops;
 void eth_rss_init(struct net_device_priv* xndev);
 void eth_rx_chans_write(struct net_device_priv* xndev, bool enable);
 int eth_set_rx_queues(struct net_device_priv* xndev, int count);
+
+// eth_arfs.c
+void eth_flow_init(struct net_device_priv* xndev);
+void eth_flow_flush(struct net_device_priv* xndev);
+void eth_flow_expire(struct net_device_priv* xndev);
+int eth_rx_rmap_init(struct net_device_priv* xndev);
+void eth_rx_rmap_free(struct net_device_priv* xndev);
+int eth_rx_flow_steer(struct net_device* net_dev, const struct sk_buff* skb, u16 rxq, u32 flow_id);
 
 #endif
