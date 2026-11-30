@@ -67,6 +67,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
+#define NIC_REG_RX_BUSY	     0x090
 #define NIC_STATUS_RX_LOCKED BIT(0)
 #define RSS_CTRL_CHAN_SHIFT  8
 #define RSS_CTRL_CHAN_MASK   (0xFU << RSS_CTRL_CHAN_SHIFT)
@@ -294,6 +295,7 @@ int eth_close(struct net_device* net_dev);
 // eth_ethtool.c
 extern const struct ethtool_ops eth_ethtool_ops;
 void eth_rss_init(struct net_device_priv* xndev);
+void eth_rx_chans_write(struct net_device_priv* xndev, bool enable);
 int eth_set_rx_queues(struct net_device_priv* xndev, int count);
 
 #endif

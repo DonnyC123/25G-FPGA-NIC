@@ -3,6 +3,7 @@
 #include <linux/if_ether.h>
 #include <linux/etherdevice.h>
 #include <linux/if_vlan.h>
+#include <linux/iopoll.h>
 
 #include <net/checksum.h>
 #include <net/ip.h>
@@ -430,6 +431,7 @@ static int eth_up(struct net_device_priv* xndev) {
 		goto err_rx;
 	}
 
+	eth_rx_chans_write(xndev, true);
 	netif_start_queue(xndev->net_dev);
 	return 0;
 
@@ -488,6 +490,15 @@ static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 		mdelay(1);
 }
 
+// A clear mask stalls the next frame at the xbar, so wait out the one in flight before stopping C2H
+static void eth_rx_quiesce(struct net_device_priv* xndev) {
+	u32 busy;
+
+	eth_rx_chans_write(xndev, false);
+	if (readl_poll_timeout(xndev->regs + NIC_REG_RX_BUSY, busy, !busy, 1, 1000))
+		netdev_warn(xndev->net_dev, "rx still busy after quiesce\n");
+}
+
 int eth_close(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	if (!xndev)
@@ -524,6 +535,7 @@ int eth_close(struct net_device* net_dev) {
 		tx_ring->pending_desc = 0;
 	}
 
+	eth_rx_quiesce(xndev);
 	for (int q = 0; q < xndev->num_rx_queues; q++)
 		rx_ring_down(xndev->rx_rings[q]);
 

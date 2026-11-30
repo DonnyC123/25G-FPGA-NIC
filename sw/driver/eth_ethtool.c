@@ -7,15 +7,18 @@
 
 #include "eth_mod.h"
 
-// The hw sends each frame to the C2H channel its RETA entry names, if this port owns it
-static void eth_rss_write(struct net_device_priv* xndev) {
+// The mask is only set while the rings run, so a stopped port never starts a frame
+void eth_rx_chans_write(struct net_device_priv* xndev, bool enable) {
 	u32 ctrl = ioread32(xndev->regs + NIC_REG_RSS_CTRL) & ~RSS_CTRL_CHAN_MASK;
 	u32 chan_mask = 0;
 
-	for (int q = 0; q < xndev->num_rx_queues; q++)
+	for (int q = 0; enable && q < xndev->num_rx_queues; q++)
 		chan_mask |= BIT(xndev->rx_chans[q]);
 	iowrite32(ctrl | chan_mask << RSS_CTRL_CHAN_SHIFT, xndev->regs + NIC_REG_RSS_CTRL);
+}
 
+// The hw sends each frame to the C2H channel its RETA entry names, if this port owns it
+static void eth_rss_write(struct net_device_priv* xndev) {
 	if (!xndev->num_rx_queues)
 		return;
 
@@ -36,6 +39,7 @@ static void eth_rss_write(struct net_device_priv* xndev) {
 }
 
 void eth_rss_init(struct net_device_priv* xndev) {
+	eth_rx_chans_write(xndev, false);
 	for (int w = 0; w < NIC_RSS_KEY_LEN / sizeof(u32); w++) {
 		u32 word = ioread32(xndev->regs + NIC_REG_RSS_KEY + w * sizeof(u32));
 		put_unaligned_be32(word, &xndev->rss_key[w * sizeof(u32)]);
@@ -73,7 +77,7 @@ int eth_set_rx_queues(struct net_device_priv* xndev, int count) {
 			xndev->reta[i] = ethtool_rxfh_indir_default(i, xndev->num_rx_queues);
 	}
 
-	// Drop the released channels from this port's mask before another port can claim them
+	// The mask is clear while the port is down, so released channels carry no frames from it
 	eth_rss_write(xndev);
 	epdev->free_rx_chans |= released;
 
