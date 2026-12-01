@@ -51,8 +51,10 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
-	w = read_register(&engine->regs->status);
-	dbg_tfr("ioread32(0x%p) = 0x%08x (dummy read flushes writes).\n", &engine->regs->status, w);
+	// Error bits are sticky and keep the engine from running again until read-cleared
+	w = read_register(&engine->regs->status_rc);
+	if (w & ~(XDMA_STAT_BUSY | XDMA_STAT_DESC_COMPLETED))
+		netdev_warn(tx_ring->net_dev, "tx %u engine status was 0x%08x\n", tx_ring->queue, w);
 	return 0;
 }
 
