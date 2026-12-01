@@ -7,7 +7,6 @@
 
 #include "eth_mod.h"
 
-// The mask is only set while the rings run, so a stopped port never starts a frame
 void eth_rx_chans_write(struct net_device_priv* xndev, bool enable) {
 	u32 ctrl = ioread32(xndev->regs + NIC_REG_RSS_CTRL) & ~RSS_CTRL_CHAN_MASK;
 	u32 chan_mask = 0;
@@ -86,7 +85,6 @@ int eth_set_rx_queues(struct net_device_priv* xndev, int count) {
 			xndev->reta[i] = ethtool_rxfh_indir_default(i, xndev->num_rx_queues);
 	}
 
-	// The mask is clear while the port is down, so released channels carry no frames from it
 	eth_rss_write(xndev);
 	epdev->free_rx_chans |= released;
 
@@ -98,7 +96,6 @@ int eth_set_rx_queues(struct net_device_priv* xndev, int count) {
 	return rv;
 }
 
-// The port's H2C channel mask is clear while it is down, so a channel is released at once
 int eth_set_tx_queues(struct net_device_priv* xndev, int count) {
 	struct eth_pci_dev* epdev = xndev->epdev;
 	int rv = 0;
@@ -132,7 +129,6 @@ int eth_set_tx_queues(struct net_device_priv* xndev, int count) {
 	return rv;
 }
 
-// Queue q pairs RX ring q with TX ring q, so both pools must have a free channel
 static void eth_get_channels(struct net_device* net_dev, struct ethtool_channels* ch) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	struct eth_pci_dev* epdev = xndev->epdev;
@@ -142,7 +138,6 @@ static void eth_get_channels(struct net_device* net_dev, struct ethtool_channels
 	ch->combined_count = xndev->num_rx_queues;
 }
 
-// Buffers and IRQs belong to the rings, so a running interface is reopened
 static int eth_set_channels(struct net_device* net_dev, struct ethtool_channels* ch) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	bool running = netif_running(net_dev);
@@ -280,7 +275,6 @@ static int eth_flow_rule_get(struct net_device_priv* xndev, struct ethtool_rx_fl
 	return rv;
 }
 
-// The stack uses this list to refuse an ethtool -L that would drop a rule's queue
 static int eth_flow_rule_list(struct net_device_priv* xndev, struct ethtool_rxnfc* info, u32* rule_locs) {
 	u32 count = 0;
 	int rv = 0;

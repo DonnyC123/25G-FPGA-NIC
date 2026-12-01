@@ -497,7 +497,6 @@ static int eth_up(struct net_device_priv* xndev) {
 
 	if (eth_rx_rmap_init(xndev))
 		netdev_warn(xndev->net_dev, "no rx cpu rmap, aRFS is off\n");
-	// After the rmap, so its affinity notifiers see where each queue lands
 	eth_irq_spread(xndev);
 	eth_flow_restore(xndev);
 
@@ -594,7 +593,6 @@ int eth_close(struct net_device* net_dev) {
 	return 0;
 }
 
-// A full close and open puts the datapath through reset and rebuilds both rings
 void eth_reset_task(struct work_struct* work) {
 	struct net_device_priv* xndev = container_of(work, struct net_device_priv, reset_task);
 	struct net_device* net_dev = xndev->net_dev;
@@ -696,7 +694,6 @@ static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
 	return eth_open(net_dev);
 }
 
-// Turning ntuple off stops aRFS and ethtool -N, so every filter goes
 static int eth_set_features(struct net_device* net_dev, netdev_features_t features) {
 	if ((net_dev->features & ~features) & NETIF_F_NTUPLE)
 		eth_flow_flush(netdev_priv(net_dev), true);

@@ -37,7 +37,6 @@ static int eth_flow_cmd(struct net_device_priv* xndev, u32 cmd, const struct eth
 	return 0;
 }
 
-// Called with flow_lock held
 int eth_flow_write(struct net_device_priv* xndev, u8 idx, const struct eth_flow* flow) {
 	u32 cmd = idx;
 
@@ -51,7 +50,6 @@ int eth_flow_write(struct net_device_priv* xndev, u8 idx, const struct eth_flow*
 	return eth_flow_cmd(xndev, cmd, flow);
 }
 
-// Clears the hw table; ethtool -N rules stay in the mirror unless manual is set
 void eth_flow_flush(struct net_device_priv* xndev, bool manual) {
 	spin_lock_bh(&xndev->flow_lock);
 	if (eth_flow_cmd(xndev, FLOW_CMD_FLUSH, NULL))
@@ -63,7 +61,6 @@ void eth_flow_flush(struct net_device_priv* xndev, bool manual) {
 	spin_unlock_bh(&xndev->flow_lock);
 }
 
-// Writes the ethtool -N rules back after open, with the queue to channel map of the new rings
 void eth_flow_restore(struct net_device_priv* xndev) {
 	spin_lock_bh(&xndev->flow_lock);
 	for (int idx = 0; idx < NIC_FLOW_ENTRIES; idx++) {

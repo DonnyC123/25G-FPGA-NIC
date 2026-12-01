@@ -97,7 +97,6 @@ MODULE_DEVICE_TABLE(pci, pci_ids);
 static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int port, int num_queues) {
 	const unsigned char mac_addr[ETH_ALEN] = {0x00, 0x0A, 0x35, 0x01, 0x02, 0x03 + port};
 
-	// Room for every channel so ethtool -L can grow the port later
 	struct net_device* net_dev =
 		alloc_etherdev_mqs(sizeof(struct net_device_priv), ETH_MAX_TX_QUEUES, ETH_MAX_RX_QUEUES);
 	if (!net_dev)
@@ -119,7 +118,6 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	eth_tx_chans_write(xndev, false);
 	eth_flow_init(xndev);
 	INIT_WORK(&xndev->reset_task, eth_reset_task);
-	// Held in reset while down, so the first open starts from a clean datapath
 	eth_datapath_reset(xndev, true);
 
 	net_dev->netdev_ops = &netdev_ops;
@@ -274,7 +272,6 @@ static int probe_one(struct pci_dev* pdev, const struct pci_device_id* id) {
 	pr_info("%s xdma%d, pdev 0x%p, xdev 0x%p, usr %d, ch %d,%d, ports %d.\n", dev_name(&pdev->dev), xdev->idx,
 		pdev, xdev, user_max, h2c_channel_max, c2h_channel_max, epdev->num_ports);
 
-	// Even split at load; ethtool -L moves channels between ports through the pools
 	int num_rx_chans = min(c2h_channel_max, ETH_MAX_RX_QUEUES);
 	int num_tx_chans = min(h2c_channel_max, ETH_MAX_TX_QUEUES);
 	epdev->free_rx_chans = GENMASK(num_rx_chans - 1, 0);

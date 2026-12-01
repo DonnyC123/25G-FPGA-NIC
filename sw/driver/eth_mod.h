@@ -158,7 +158,6 @@ struct eth_rx_stats {
 	struct u64_stats_sync syncp;
 };
 
-// One per TX queue; each is written only under its own queue's xmit lock
 struct eth_tx_stats {
 	u64 packets;
 	u64 bytes;
@@ -304,7 +303,6 @@ struct net_device_priv {
 	// Polls rx_locked to drive the carrier while the interface is up
 	struct timer_list link_timer;
 
-	// Reopens the interface after a TX timeout
 	struct work_struct reset_task;
 
 	// Mirrors the hw flow table; aRFS fills it from softirq

@@ -36,7 +36,6 @@ static bool eth_flow_from_skb(const struct sk_buff* skb, struct eth_flow* flow) 
 	return true;
 }
 
-// Returns the slot as the filter id; replaces another aRFS flow in the slot, never an ethtool -N rule
 int eth_rx_flow_steer(struct net_device* net_dev, const struct sk_buff* skb, u16 rxq, u32 flow_id) {
 	struct eth_flow flow = {.valid = true, .rxq = rxq, .flow_id = flow_id};
 	struct net_device_priv* xndev = netdev_priv(net_dev);
@@ -78,7 +77,6 @@ void eth_flow_expire(struct net_device_priv* xndev) {
 	spin_unlock_bh(&xndev->flow_lock);
 }
 
-// Tells the stack which CPU each RX queue's IRQ runs on, so it can pick the queue for a flow
 int eth_rx_rmap_init(struct net_device_priv* xndev) {
 	struct net_device* net_dev = xndev->net_dev;
 
@@ -96,7 +94,6 @@ int eth_rx_rmap_init(struct net_device_priv* xndev) {
 	return 0;
 }
 
-// Must run before the RX IRQs are freed, since it drops their affinity notifiers
 void eth_rx_rmap_free(struct net_device_priv* xndev) {
 	free_irq_cpu_rmap(xndev->net_dev->rx_cpu_rmap);
 	xndev->net_dev->rx_cpu_rmap = NULL;
