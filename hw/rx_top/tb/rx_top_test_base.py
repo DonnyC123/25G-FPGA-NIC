@@ -12,14 +12,20 @@ from hw.tb_utils.axi_stream import AxiStreamMonitor, AxiStreamReadyDriver
 from hw.tb_utils.generic_model import GenericModel
 from hw.tb_utils.generic_scoreboard import Expected, check_lossy_stream
 from hw.tb_utils.generic_test_base import GenericTestBase
+from hw.tb_utils.net.packets import add_fcs
+from hw.tb_utils.net.pcs_blocks import encode
 from hw.tb_utils.net.pcs_raw import PcsRawDriver, PcsRawItem, PcsRawSequence
 from hw.tb_utils.tb_common import initialize_tb, reset_dut
 
 CLK_PERIODS_PS = {"eth_clk": 2482, "axi_clk": 4000}
 LOCK_CYCLES = 64
 DRAIN_QUIET_CYCLES = 64
-COUNTERS = ("overflow_drops_o", "crc_drops_o", "pcs_drops_o")
+COUNTERS = ("overflow_drops_o", "crc_drops_o", "pcs_drops_o", "undersize_drops_o")
 DEFAULT_RETA = [i % rss_pkg.RSS_MAX_QUEUES for i in range(rss_pkg.RETA_SIZE)]
+
+
+def undersize(frame: bytes) -> bool:
+    return len(frame) + pcs_pkg.ETH_FCS_BYTES < pcs_pkg.ETH_MIN_FRAME_BYTES
 
 
 class RxTopDriver(PcsRawDriver):
@@ -27,8 +33,26 @@ class RxTopDriver(PcsRawDriver):
         super().__init__(dut, clk=dut.eth_clk)
 
 
+class RxTopSequence(PcsRawSequence):
+    def __init__(self, driver) -> None:
+        super().__init__(driver)
+        self.short_good = 0
+        self.short_bad = 0
+
+    async def add_frame(self, frame: bytes, sof_lane: int = 0) -> None:
+        if not undersize(frame):
+            await super().add_frame(frame, sof_lane)
+            return
+        self.short_good += 1
+        await self.add_blocks(encode(add_fcs(frame), sof_lane))
+
+    async def add_bad_fcs_frame(self, frame: bytes, sof_lane: int = 0) -> None:
+        self.short_bad += undersize(frame)
+        await super().add_bad_fcs_frame(frame, sof_lane)
+
+
 class RxTopTestBase(
-    GenericTestBase[RxTopDriver, PcsRawSequence, AxiStreamMonitor, GenericModel]
+    GenericTestBase[RxTopDriver, RxTopSequence, AxiStreamMonitor, GenericModel]
 ):
     idle_cycles = 8
     settle_cycles = 64
@@ -38,7 +62,7 @@ class RxTopTestBase(
             dut,
             driver=RxTopDriver,
             sequence_item=PcsRawItem,
-            sequence=PcsRawSequence,
+            sequence=RxTopSequence,
             monitor=AxiStreamMonitor,
         )
         self.ready_driver = AxiStreamReadyDriver(
@@ -146,22 +170,31 @@ class RxTopTestBase(
         got = [normalize(item) for item in self.monitor.items]
         dropped = check_lossy_stream(sent, got, bytes.hex)
         now = self.drops()
-        overflow, crc, pcs = (now[name] - self.base_drops[name] for name in COUNTERS)
+        overflow, crc, pcs, short = (
+            now[name] - self.base_drops[name] for name in COUNTERS
+        )
         cocotb.log.info(
-            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d",
+            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d, undersize %d",
             len(got),
             len(sent),
             overflow,
             crc,
             pcs,
+            short,
         )
         if not self.exact_drops:
             return
         seq = self.sequence
         if overflow != dropped:
             raise AssertionError(f"{dropped} frames lost but {overflow} overflow drops")
-        if crc + pcs != seq.bad_fcs + seq.corrupted or crc < seq.bad_fcs:
+        bad = seq.bad_fcs + seq.corrupted + seq.short_good
+        if (
+            crc + pcs + short != bad
+            or crc < seq.bad_fcs - seq.short_bad
+            or short < seq.short_good + seq.short_bad
+        ):
             raise AssertionError(
-                f"sent {seq.bad_fcs} bad-FCS and {seq.corrupted} corrupted frames, "
-                f"counted {crc} crc and {pcs} pcs drops"
+                f"sent {seq.bad_fcs} bad-FCS ({seq.short_bad} undersize), "
+                f"{seq.corrupted} corrupted and {seq.short_good} undersize frames, "
+                f"counted {crc} crc, {pcs} pcs and {short} undersize drops"
             )

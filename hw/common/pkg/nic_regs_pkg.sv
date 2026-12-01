@@ -34,7 +34,7 @@ package nic_regs_pkg;
   localparam int REG_STATUS_OFF         = 'h080;
   localparam int REG_RX_DROPS_OFF       = REG_STATUS_OFF + NIC_REGS_WORD_BYTES;
 
-  localparam int RX_DROPS_WORDS         = 3;
+  localparam int RX_DROPS_WORDS         = 4;
   localparam int REG_RX_BUSY_OFF        = REG_RX_DROPS_OFF + RX_DROPS_WORDS * NIC_REGS_WORD_BYTES;
 
   localparam int FLOW_TUPLE_WORDS       = RSS_TUPLE_W / NIC_REGS_DATA_W;
@@ -75,6 +75,7 @@ package nic_regs_pkg;
   } nic_status_t;
 
   typedef struct packed {
+    logic [NIC_REGS_DATA_W-1:0] undersize;
     logic [NIC_REGS_DATA_W-1:0] pcs;
     logic [NIC_REGS_DATA_W-1:0] crc;
     logic [NIC_REGS_DATA_W-1:0] overflow;

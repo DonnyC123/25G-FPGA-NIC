@@ -3,7 +3,7 @@ from enum import Enum, auto
 
 import cocotb
 
-from hw.common.pkg import rss_pkg
+from hw.common.pkg import pcs_pkg, rss_pkg
 from hw.common.pkg.rx_meta_pkg import RX_META_TYPE_OFF
 from hw.rx_parser.tb.parser_frames import valid_frame
 from hw.rx_rss.tb.rss_model import HashType
@@ -134,6 +134,20 @@ async def test_bad_fcs_dropped(dut) -> None:
             await seq.add_bad_fcs_frame(random.randbytes(length), lane)
             await seq.add_frame(random_frame(4, 128), random_lane())
     await tb.finish()
+
+
+@cocotb.test()
+async def test_undersize_dropped(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    min_len = pcs_pkg.ETH_MIN_FRAME_BYTES - pcs_pkg.ETH_FCS_BYTES
+    for lane in (0, 4):
+        for length in range(min_len - 9, min_len + 9):
+            await seq.add_frame(random.randbytes(length), lane)
+            await seq.add_idle(random.randint(0, 2))
+    await tb.finish()
+    short = tb.drops()["undersize_drops_o"] - tb.base_drops["undersize_drops_o"]
+    assert short == 18, f"counted {short} undersize drops, want 18"
 
 
 @cocotb.test()

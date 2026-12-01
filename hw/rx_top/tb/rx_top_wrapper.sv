@@ -25,7 +25,8 @@ module rx_top_wrapper
 
   output logic [DROP_COUNT_W-1:0]               overflow_drops_o,
   output logic [DROP_COUNT_W-1:0]               crc_drops_o,
-  output logic [DROP_COUNT_W-1:0]               pcs_drops_o
+  output logic [DROP_COUNT_W-1:0]               pcs_drops_o,
+  output logic [DROP_COUNT_W-1:0]               undersize_drops_o
 );
 
   axi_stream_if #(.DATA_W(M_AXI_W)) m_axi ();
@@ -38,28 +39,29 @@ module rx_top_wrapper
       .FIFO_DEPTH  (FIFO_DEPTH),
       .DROP_COUNT_W(DROP_COUNT_W)
   ) rx_top_inst (
-      .eth_clk         (eth_clk),
-      .eth_rst         (eth_rst),
-      .axi_clk         (axi_clk),
-      .axi_rst         (axi_rst),
-      .raw_data_i      (raw_data_i),
-      .raw_valid_i     (raw_valid_i),
-      .rss_key_i       (rss_key_i),
-      .udp_ports_en_i  (udp_ports_en_i),
-      .reta_i          (reta_i),
-      .cfg_rst         (eth_rst),
-      .flow_cmd_valid_i(1'b0),
-      .flow_cmd_i      ('0),
-      .locked_o        (locked_o),
-      .bitslip_o       (bitslip_o),
-      .overflow_drops_o(overflow_drops_o),
-      .crc_drops_o     (crc_drops_o),
-      .pcs_drops_o     (pcs_drops_o),
-      .pcs_stream_o    (),
-      .crc_drop_o      (),
-      .fifo_cancel_o   (),
-      .queue_o         (),
-      .m_axi           (m_axi)
+      .eth_clk          (eth_clk),
+      .eth_rst          (eth_rst),
+      .axi_clk          (axi_clk),
+      .axi_rst          (axi_rst),
+      .raw_data_i       (raw_data_i),
+      .raw_valid_i      (raw_valid_i),
+      .rss_key_i        (rss_key_i),
+      .udp_ports_en_i   (udp_ports_en_i),
+      .reta_i           (reta_i),
+      .cfg_rst          (eth_rst),
+      .flow_cmd_valid_i (1'b0),
+      .flow_cmd_i       ('0),
+      .locked_o         (locked_o),
+      .bitslip_o        (bitslip_o),
+      .overflow_drops_o (overflow_drops_o),
+      .crc_drops_o      (crc_drops_o),
+      .pcs_drops_o      (pcs_drops_o),
+      .undersize_drops_o(undersize_drops_o),
+      .pcs_stream_o     (),
+      .crc_drop_o       (),
+      .fifo_cancel_o    (),
+      .queue_o          (),
+      .m_axi            (m_axi)
   );
 
 endmodule

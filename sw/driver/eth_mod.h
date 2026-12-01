@@ -72,7 +72,8 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
-#define NIC_REG_RX_BUSY	     0x090
+#define NIC_REG_RX_UNDERSIZE 0x090
+#define NIC_REG_RX_BUSY	     0x094
 #define NIC_REG_FLOW_TUPLE   0x0A0
 #define NIC_REG_FLOW_CMD     0x0C4
 #define FLOW_CMD_CHAN_SHIFT  8

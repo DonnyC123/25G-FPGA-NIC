@@ -665,7 +665,8 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 	stats->rx_missed_errors = ioread32(xndev->regs + NIC_REG_RX_OVERFLOW);
 	stats->rx_crc_errors = ioread32(xndev->regs + NIC_REG_RX_CRC);
 	stats->rx_frame_errors = ioread32(xndev->regs + NIC_REG_RX_PCS);
-	stats->rx_errors += stats->rx_crc_errors + stats->rx_frame_errors;
+	stats->rx_length_errors = ioread32(xndev->regs + NIC_REG_RX_UNDERSIZE);
+	stats->rx_errors += stats->rx_crc_errors + stats->rx_frame_errors + stats->rx_length_errors;
 }
 
 // The hw segments IPv4/TCP only, within these mss and header limits
