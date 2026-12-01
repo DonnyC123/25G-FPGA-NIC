@@ -1,0 +1,17 @@
+load("@rules_verilog//verilog:defs.bzl", "verilog_library")
+
+verilog_library(
+    name = "tx_queue_arb",
+    srcs = ["tx_queue_arb.sv"],
+    deps = ["//hw/common/pkg:nic_regs_pkg"],
+)
+
+verilog_library(
+    name = "tx_queue_xbar",
+    srcs = ["tx_queue_xbar.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:nic_regs_pkg",
+        ":tx_queue_arb",
+    ],
+)

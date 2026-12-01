@@ -49,6 +49,7 @@ module nic_top
 
   axi_stream_if #(.DATA_W(AXI_DATA_W)) rx_axi_stream  [NIC_PORTS] ();
   axi_stream_if #(.DATA_W(AXI_DATA_W)) c2h_axi_stream [NIC_RX_CHANNELS] ();
+  axi_stream_if #(.DATA_W(AXI_DATA_W)) h2c_axi_stream [NIC_TX_CHANNELS] ();
   axi_stream_if #(.DATA_W(AXI_DATA_W)) tx_axi_stream  [NIC_PORTS] ();
   axi4_lite_if                         nic_axil ();
 
@@ -62,6 +63,18 @@ module nic_top
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
   logic [NIC_PORTS-1:0]                                 tx_soft_rst;
   logic [NIC_PORTS-1:0]                                 rx_soft_rst;
+  tx_chan_mask_t [NIC_PORTS-1:0]                        tx_chan_mask;
+
+  logic [NIC_TX_CHANNELS-1:0][AXI_DATA_W-1:0]           h2c_data;
+  logic [NIC_TX_CHANNELS-1:0][AXI_MASK_W-1:0]           h2c_mask;
+  tx_chan_mask_t                                        h2c_last;
+  tx_chan_mask_t                                        h2c_valid;
+  tx_chan_mask_t                                        h2c_ready;
+  logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_tx_data;
+  logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_tx_mask;
+  logic [NIC_PORTS-1:0]                                 port_tx_last;
+  logic [NIC_PORTS-1:0]                                 port_tx_valid;
+  logic [NIC_PORTS-1:0]                                 port_tx_ready;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -168,11 +181,11 @@ module nic_top
   assign nic_axil.arvalid    = 1'b0;
   assign nic_axil.rready     = 1'b1;
 
-  for (genvar p = 0; p < NIC_PORTS; p++) begin : g_no_pcie
-    assign tx_axi_stream[p].data  = '0;
-    assign tx_axi_stream[p].mask  = '0;
-    assign tx_axi_stream[p].valid = 1'b0;
-    assign tx_axi_stream[p].last  = 1'b0;
+  for (genvar c = 0; c < NIC_TX_CHANNELS; c++) begin : g_no_pcie
+    assign h2c_axi_stream[c].data  = '0;
+    assign h2c_axi_stream[c].mask  = '0;
+    assign h2c_axi_stream[c].valid = 1'b0;
+    assign h2c_axi_stream[c].last  = 1'b0;
   end
 
   for (genvar c = 0; c < NIC_RX_CHANNELS; c++) begin : g_no_pcie_c2h
@@ -190,21 +203,31 @@ module nic_top
       .axi_aclk             (axi_aclk),
       .axi_aresetn          (axi_aresetn),
       .user_lnk_up          (pcie_link_up),
-      .M_AXIS_H2C_0_0_tdata (tx_axi_stream[0].data),
-      .M_AXIS_H2C_0_0_tkeep (tx_axi_stream[0].mask),
-      .M_AXIS_H2C_0_0_tvalid(tx_axi_stream[0].valid),
-      .M_AXIS_H2C_0_0_tlast (tx_axi_stream[0].last),
-      .M_AXIS_H2C_0_0_tready(tx_axi_stream[0].ready),
+      .M_AXIS_H2C_0_0_tdata (h2c_axi_stream[0].data),
+      .M_AXIS_H2C_0_0_tkeep (h2c_axi_stream[0].mask),
+      .M_AXIS_H2C_0_0_tvalid(h2c_axi_stream[0].valid),
+      .M_AXIS_H2C_0_0_tlast (h2c_axi_stream[0].last),
+      .M_AXIS_H2C_0_0_tready(h2c_axi_stream[0].ready),
       .S_AXIS_C2H_0_0_tdata (c2h_axi_stream[0].data),
       .S_AXIS_C2H_0_0_tkeep (c2h_axi_stream[0].mask),
       .S_AXIS_C2H_0_0_tvalid(c2h_axi_stream[0].valid),
       .S_AXIS_C2H_0_0_tlast (c2h_axi_stream[0].last),
       .S_AXIS_C2H_0_0_tready(c2h_axi_stream[0].ready),
-      .M_AXIS_H2C_1_0_tdata (tx_axi_stream[1].data),
-      .M_AXIS_H2C_1_0_tkeep (tx_axi_stream[1].mask),
-      .M_AXIS_H2C_1_0_tvalid(tx_axi_stream[1].valid),
-      .M_AXIS_H2C_1_0_tlast (tx_axi_stream[1].last),
-      .M_AXIS_H2C_1_0_tready(tx_axi_stream[1].ready),
+      .M_AXIS_H2C_1_0_tdata (h2c_axi_stream[1].data),
+      .M_AXIS_H2C_1_0_tkeep (h2c_axi_stream[1].mask),
+      .M_AXIS_H2C_1_0_tvalid(h2c_axi_stream[1].valid),
+      .M_AXIS_H2C_1_0_tlast (h2c_axi_stream[1].last),
+      .M_AXIS_H2C_1_0_tready(h2c_axi_stream[1].ready),
+      .M_AXIS_H2C_2_0_tdata (h2c_axi_stream[2].data),
+      .M_AXIS_H2C_2_0_tkeep (h2c_axi_stream[2].mask),
+      .M_AXIS_H2C_2_0_tvalid(h2c_axi_stream[2].valid),
+      .M_AXIS_H2C_2_0_tlast (h2c_axi_stream[2].last),
+      .M_AXIS_H2C_2_0_tready(h2c_axi_stream[2].ready),
+      .M_AXIS_H2C_3_0_tdata (h2c_axi_stream[3].data),
+      .M_AXIS_H2C_3_0_tkeep (h2c_axi_stream[3].mask),
+      .M_AXIS_H2C_3_0_tvalid(h2c_axi_stream[3].valid),
+      .M_AXIS_H2C_3_0_tlast (h2c_axi_stream[3].last),
+      .M_AXIS_H2C_3_0_tready(h2c_axi_stream[3].ready),
       .S_AXIS_C2H_1_0_tdata (c2h_axi_stream[1].data),
       .S_AXIS_C2H_1_0_tkeep (c2h_axi_stream[1].mask),
       .S_AXIS_C2H_1_0_tvalid(c2h_axi_stream[1].valid),
@@ -340,8 +363,48 @@ module nic_top
       .flow_cmd_valid_o(flow_cmd_valid),
       .flow_cmd_o      (flow_cmd),
       .tx_rst_o        (tx_soft_rst),
-      .rx_rst_o        (rx_soft_rst)
+      .rx_rst_o        (rx_soft_rst),
+      .tx_chan_mask_o  (tx_chan_mask)
   );
+
+  for (genvar c = 0; c < NIC_TX_CHANNELS; c++) begin : g_h2c
+    always_comb begin
+      h2c_data[c]             = h2c_axi_stream[c].data;
+      h2c_mask[c]             = h2c_axi_stream[c].mask;
+      h2c_last[c]             = h2c_axi_stream[c].last;
+      h2c_valid[c]            = h2c_axi_stream[c].valid;
+      h2c_axi_stream[c].ready = h2c_ready[c];
+    end
+  end
+
+  tx_queue_xbar #(
+      .DATA_W(AXI_DATA_W)
+  ) tx_queue_xbar_inst (
+      .clk        (axi_aclk),
+      .rst        (tx_axi_rst),
+      .data_i     (h2c_data),
+      .mask_i     (h2c_mask),
+      .last_i     (h2c_last),
+      .valid_i    (h2c_valid),
+      .ready_o    (h2c_ready),
+      .chan_mask_i(tx_chan_mask),
+      .busy_o     (),
+      .data_o     (port_tx_data),
+      .mask_o     (port_tx_mask),
+      .last_o     (port_tx_last),
+      .valid_o    (port_tx_valid),
+      .ready_i    (port_tx_ready)
+  );
+
+  for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port_tx
+    always_comb begin
+      tx_axi_stream[p].data  = port_tx_data[p];
+      tx_axi_stream[p].mask  = port_tx_mask[p];
+      tx_axi_stream[p].last  = port_tx_last[p];
+      tx_axi_stream[p].valid = port_tx_valid[p];
+      port_tx_ready[p]       = tx_axi_stream[p].ready;
+    end
+  end
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port_rx
     always_comb begin

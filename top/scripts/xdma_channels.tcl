@@ -1,11 +1,12 @@
-# Gives xdma_1 in design_1 one H2C channel per SFP port and four C2H channels
-# shared out between the ports as RX queues (nic_regs RSS ctrl channel mask),
-# and makes the new channel ports external on design_1_wrapper.
+# Gives xdma_1 in design_1 four H2C and four C2H channels, shared out between
+# the SFP ports as TX queues (nic_regs TX channel mask) and RX queues (nic_regs
+# RSS ctrl channel mask), and makes the new channel ports external on
+# design_1_wrapper.
 #
 # Run from the Tcl console with the nic project open:
 #   source /share/25G-FPGA-NIC/top/scripts/xdma_channels.tcl
 
-set num_h2c 2
+set num_h2c 4
 set num_c2h 4
 
 open_bd_design [get_files design_1.bd]

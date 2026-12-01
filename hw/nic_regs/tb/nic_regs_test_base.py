@@ -19,6 +19,8 @@ SETTLE_CYCLES = 64
 VERSION_IDX = regs.REG_VERSION_OFF // WORD_BYTES
 RESET_IDX = regs.REG_RESET_OFF // WORD_BYTES
 RESET_MASK = (1 << regs.RESET_W) - 1
+TX_CHAN_IDX = regs.REG_TX_CHAN_OFF // WORD_BYTES
+NARROW_MASKS = {RESET_IDX: RESET_MASK, TX_CHAN_IDX: (1 << regs.NIC_TX_CHANNELS) - 1}
 CTRL_IDX = regs.REG_RSS_CTRL_OFF // WORD_BYTES
 KEY_IDX = regs.REG_RSS_KEY_OFF // WORD_BYTES
 RETA_IDX = regs.REG_RETA_OFF // WORD_BYTES
@@ -74,6 +76,7 @@ class NicRegsModel:
         self.regs: dict[int, int] = {
             VERSION_IDX: regs.NIC_REGS_VERSION,
             RESET_IDX: 0,
+            TX_CHAN_IDX: 1,
             CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF,
         }
         for k, word in enumerate(default_key_words()):
@@ -85,9 +88,9 @@ class NicRegsModel:
 
     def write(self, offset: int, data: int, strb: int) -> None:
         idx = (offset // WORD_BYTES) & IDX_MASK
-        if idx == RESET_IDX:
+        if idx in NARROW_MASKS:
             if strb & 1:
-                self.regs[idx] = data & RESET_MASK
+                self.regs[idx] = data & NARROW_MASKS[idx]
         elif idx in self.regs and idx != VERSION_IDX:
             self.regs[idx] = merge(self.regs[idx], data, strb)
 
@@ -115,6 +118,10 @@ class NicRegsModel:
     @property
     def chan_mask(self) -> int:
         return (self.regs[CTRL_IDX] >> regs.RSS_CTRL_CHAN_OFF) & ((1 << regs.NIC_RX_CHANNELS) - 1)
+
+    @property
+    def tx_chan_mask(self) -> int:
+        return self.regs[TX_CHAN_IDX]
 
 
 class NicRegsTestBase:
@@ -169,6 +176,7 @@ class NicRegsTestBase:
             and int(self.dut.reta_o.value) == self.model.reta
             and int(self.dut.udp_ports_en_o.value) == self.model.udp_ports_en
             and int(self.dut.rx_chan_mask_o.value) == self.model.chan_mask
+            and int(self.dut.tx_chan_mask_o.value) == self.model.tx_chan_mask
         )
 
     async def check_outputs(self) -> None:
@@ -182,5 +190,6 @@ class NicRegsTestBase:
             f"vs {self.model.key:#x}, reta {int(self.dut.reta_o.value):#x} "
             f"vs {self.model.reta:#x}, udp {int(self.dut.udp_ports_en_o.value)} "
             f"vs {self.model.udp_ports_en}, chan {int(self.dut.rx_chan_mask_o.value):#x} "
-            f"vs {self.model.chan_mask:#x}"
+            f"vs {self.model.chan_mask:#x}, tx chan {int(self.dut.tx_chan_mask_o.value):#x} "
+            f"vs {self.model.tx_chan_mask:#x}"
         )

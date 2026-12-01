@@ -7,12 +7,12 @@ from hw.nic_regs.tb.nic_regs_test_base import RESET_MASK, WORD_BYTES, NicRegsTes
 
 KEY_OFFSETS = [regs.REG_RSS_KEY_OFF + WORD_BYTES * k for k in range(regs.RSS_KEY_WORDS)]
 RETA_OFFSETS = [regs.REG_RETA_OFF + WORD_BYTES * k for k in range(regs.RETA_WORDS)]
-UNMAPPED_OFFSETS = [0x008, 0x00C, 0x04C, 0x070, 0x100, 0xFFC]
+UNMAPPED_OFFSETS = [0x00C, 0x04C, 0x070, 0x100, 0xFFC]
 SLOW_ETH_PERIOD_PS = 20000
 
 
 async def write_everything(tb: NicRegsTestBase) -> None:
-    for offset in KEY_OFFSETS + RETA_OFFSETS:
+    for offset in KEY_OFFSETS + RETA_OFFSETS + [regs.REG_TX_CHAN_OFF]:
         await tb.write(offset, random.getrandbits(32))
     await tb.write(regs.REG_RSS_CTRL_OFF, 1 << regs.RSS_CTRL_UDP_PORTS_BIT)
 
@@ -38,7 +38,7 @@ async def test_key_table_and_ctrl(dut) -> None:
 async def test_partial_strobes(dut) -> None:
     tb = await NicRegsTestBase.start(dut)
     for _ in range(40):
-        offset = random.choice(KEY_OFFSETS + RETA_OFFSETS + [regs.REG_RSS_CTRL_OFF])
+        offset = random.choice(KEY_OFFSETS + RETA_OFFSETS + [regs.REG_RSS_CTRL_OFF, regs.REG_TX_CHAN_OFF])
         await tb.write(offset, random.getrandbits(32), random.getrandbits(4))
     await tb.check_all_reads()
     await tb.check_outputs()

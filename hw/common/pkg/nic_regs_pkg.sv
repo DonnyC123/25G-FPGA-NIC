@@ -20,12 +20,14 @@ package nic_regs_pkg;
   localparam int RSS_CTRL_UDP_PORTS_BIT = 0;
   localparam int RSS_CTRL_CHAN_OFF      = 8;
   localparam int NIC_RX_CHANNELS        = RSS_MAX_QUEUES;
+  localparam int NIC_TX_CHANNELS        = 4;
 
   localparam int REG_VERSION_OFF        = 'h000;
   localparam int REG_RESET_OFF          = 'h004;
   localparam int RESET_TX_BIT           = 0;
   localparam int RESET_RX_BIT           = 1;
   localparam int RESET_W                = 2;
+  localparam int REG_TX_CHAN_OFF        = 'h008;
   localparam int REG_RSS_CTRL_OFF       = 'h010;
   localparam int REG_RSS_KEY_OFF        = REG_RSS_CTRL_OFF + NIC_REGS_WORD_BYTES;
   localparam int REG_RETA_OFF           = REG_RSS_KEY_OFF + RSS_KEY_WORDS * NIC_REGS_WORD_BYTES;
@@ -54,6 +56,7 @@ package nic_regs_pkg;
   typedef logic [RSS_REGS_WORDS-1:0][NIC_REGS_DATA_W-1:0] rss_words_t;
 
   typedef logic [NIC_RX_CHANNELS-1:0] rx_chan_mask_t;
+  typedef logic [NIC_TX_CHANNELS-1:0] tx_chan_mask_t;
 
   typedef union packed {
     rss_regs_t  regs;

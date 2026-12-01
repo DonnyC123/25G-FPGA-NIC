@@ -16,6 +16,7 @@ verilog_library(
         "//hw/rx_pcs/rtl:rx_lock_watchdog",
         "//hw/rx_queue/rtl:rx_queue_xbar",
         "//hw/rx_top/rtl:rx_top",
+        "//hw/tx_queue/rtl:tx_queue_xbar",
         "//hw/tx_top/rtl:tx_top",
     ],
 )
