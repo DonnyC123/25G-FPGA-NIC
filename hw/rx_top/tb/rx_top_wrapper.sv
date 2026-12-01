@@ -47,7 +47,7 @@ module rx_top_wrapper
       .rss_key_i       (rss_key_i),
       .udp_ports_en_i  (udp_ports_en_i),
       .reta_i          (reta_i),
-      .flow_rst        (eth_rst),
+      .cfg_rst         (eth_rst),
       .flow_cmd_valid_i(1'b0),
       .flow_cmd_i      ('0),
       .locked_o        (locked_o),

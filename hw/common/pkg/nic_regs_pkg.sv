@@ -22,6 +22,10 @@ package nic_regs_pkg;
   localparam int NIC_RX_CHANNELS        = RSS_MAX_QUEUES;
 
   localparam int REG_VERSION_OFF        = 'h000;
+  localparam int REG_RESET_OFF          = 'h004;
+  localparam int RESET_TX_BIT           = 0;
+  localparam int RESET_RX_BIT           = 1;
+  localparam int RESET_W                = 2;
   localparam int REG_RSS_CTRL_OFF       = 'h010;
   localparam int REG_RSS_KEY_OFF        = REG_RSS_CTRL_OFF + NIC_REGS_WORD_BYTES;
   localparam int REG_RETA_OFF           = REG_RSS_KEY_OFF + RSS_KEY_WORDS * NIC_REGS_WORD_BYTES;

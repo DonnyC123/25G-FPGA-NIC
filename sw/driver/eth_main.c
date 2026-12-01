@@ -114,6 +114,9 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 		u64_stats_init(&xndev->rx_stats[q].syncp);
 	eth_rss_init(xndev);
 	eth_flow_init(xndev);
+	INIT_WORK(&xndev->reset_task, eth_reset_task);
+	// Held in reset while down, so the first open starts from a clean datapath
+	eth_datapath_reset(xndev, true);
 
 	net_dev->netdev_ops = &netdev_ops;
 	net_dev->ethtool_ops = &eth_ethtool_ops;
@@ -174,6 +177,7 @@ static void eth_port_remove(struct net_device* net_dev) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 
 	unregister_netdev(net_dev);
+	cancel_work_sync(&xndev->reset_task);
 
 	tx_ring_free(xndev);
 	eth_set_rx_queues(xndev, 0);

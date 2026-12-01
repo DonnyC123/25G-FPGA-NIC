@@ -16,7 +16,9 @@ module nic_regs
   output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o,
   output rx_chan_mask_t     [NIC_PORTS-1:0]                                 rx_chan_mask_o,
   output logic              [NIC_PORTS-1:0]                                 flow_cmd_valid_o,
-  output flow_cmd_t         [NIC_PORTS-1:0]                                 flow_cmd_o
+  output flow_cmd_t         [NIC_PORTS-1:0]                                 flow_cmd_o,
+  output logic              [NIC_PORTS-1:0]                                 tx_rst_o,
+  output logic              [NIC_PORTS-1:0]                                 rx_rst_o
 );
 
   localparam int                        SLOT_W       = $clog2(RSS_REGS_WORDS);
@@ -24,6 +26,7 @@ module nic_regs
   localparam int                        TUPLE_SLOT_W = $clog2(FLOW_TUPLE_WORDS);
 
   localparam logic [NIC_REGS_IDX_W-1:0] VERSION_IDX  = NIC_REGS_IDX_W'(REG_VERSION_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] RESET_IDX    = NIC_REGS_IDX_W'(REG_RESET_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] RSS_IDX      = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] STATUS_IDX   = NIC_REGS_IDX_W'(REG_STATUS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] DROPS_IDX    = NIC_REGS_IDX_W'(REG_RX_DROPS_OFF / NIC_REGS_WORD_BYTES);
@@ -88,6 +91,7 @@ module nic_regs
   logic                                wr_tuple;
   logic                                rd_tuple;
   logic                                wr_cmd;
+  logic                                wr_reset;
   logic      [NIC_REGS_DATA_W-1:0]     wr_tuple_data;
   logic                                wr_fire;
   logic                                rd_fire;
@@ -100,6 +104,8 @@ module nic_regs
   logic      [NIC_PORTS-1:0]           dirty_q;
   logic      [NIC_PORTS-1:0]           handshake_ready;
   logic      [NIC_PORTS-1:0]           send;
+  logic      [NIC_PORTS-1:0][RESET_W-1:0] port_rst_d;
+  logic      [NIC_PORTS-1:0][RESET_W-1:0] port_rst_q;
 
   nic_status_t     [NIC_PORTS-1:0]     status_axi;
   rx_drops_t       [NIC_PORTS-1:0]     drops_axi;
@@ -143,6 +149,7 @@ module nic_regs
     wr_tuple      = wr_port_ok && wr_tuple_slot < NIC_REGS_IDX_W'(FLOW_TUPLE_WORDS);
     rd_tuple      = rd_port_ok && rd_tuple_slot < NIC_REGS_IDX_W'(FLOW_TUPLE_WORDS);
     wr_cmd        = wr_port_ok && wr_idx == CMD_IDX;
+    wr_reset      = wr_port_ok && wr_idx == RESET_IDX;
     wr_fire    = s_axil.awvalid && s_axil.wvalid && !bvalid_q;
     rd_fire    = s_axil.arvalid && !rvalid_q;
     send       = dirty_q & handshake_ready;
@@ -154,6 +161,9 @@ module nic_regs
     rd_data = '0;
     if (rd_port_ok && rd_idx == VERSION_IDX) begin
       rd_data = NIC_REGS_VERSION;
+    end
+    if (rd_port_ok && rd_idx == RESET_IDX) begin
+      rd_data = NIC_REGS_DATA_W'(port_rst_q[rd_port]);
     end
     if (rd_rss) begin
       rd_data = cfg_q[rd_port].words[rd_slot[SLOT_W-1:0]];
@@ -191,8 +201,9 @@ module nic_regs
 
   always_comb begin
     cfg_d   = cfg_q;
-    dirty_d = dirty_q & ~send;
-    drops_d = drops_q;
+    dirty_d    = dirty_q & ~send;
+    drops_d    = drops_q;
+    port_rst_d = port_rst_q;
 
     for (int p = 0; p < NIC_PORTS; p++) begin
       if (drops_valid[p]) begin
@@ -203,6 +214,10 @@ module nic_regs
     if (wr_fire && wr_rss) begin
       cfg_d[wr_port].words[wr_slot[SLOT_W-1:0]] = wr_data;
       dirty_d[wr_port]                          = 1'b1;
+    end
+
+    if (wr_fire && wr_reset && s_axil.wstrb[0]) begin
+      port_rst_d[wr_port] = s_axil.wdata[RESET_W-1:0];
     end
   end
 
@@ -234,6 +249,7 @@ module nic_regs
       end
       dirty_q       <= '1;
       drops_q       <= '0;
+      port_rst_q    <= '0;
       tuple_q       <= '0;
       cmd_pending_q <= '0;
       bvalid_q      <= 1'b0;
@@ -242,6 +258,7 @@ module nic_regs
       cfg_q         <= cfg_d;
       dirty_q       <= dirty_d;
       drops_q       <= drops_d;
+      port_rst_q    <= port_rst_d;
       tuple_q       <= tuple_d;
       cmd_pending_q <= cmd_pending_d;
       bvalid_q      <= bvalid_d;
@@ -337,6 +354,8 @@ module nic_regs
   always_comb begin
     for (int p = 0; p < NIC_PORTS; p++) begin
       rx_chan_mask_o[p] = cfg_q[p].regs.ctrl[RSS_CTRL_CHAN_OFF+:NIC_RX_CHANNELS];
+      tx_rst_o[p]       = port_rst_q[p][RESET_TX_BIT];
+      rx_rst_o[p]       = port_rst_q[p][RESET_RX_BIT];
     end
   end
 

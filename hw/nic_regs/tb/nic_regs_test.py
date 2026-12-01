@@ -3,11 +3,11 @@ import random
 import cocotb
 
 from hw.common.pkg import nic_regs_pkg as regs
-from hw.nic_regs.tb.nic_regs_test_base import WORD_BYTES, NicRegsTestBase, expected_flow_cmd
+from hw.nic_regs.tb.nic_regs_test_base import RESET_MASK, WORD_BYTES, NicRegsTestBase, expected_flow_cmd
 
 KEY_OFFSETS = [regs.REG_RSS_KEY_OFF + WORD_BYTES * k for k in range(regs.RSS_KEY_WORDS)]
 RETA_OFFSETS = [regs.REG_RETA_OFF + WORD_BYTES * k for k in range(regs.RETA_WORDS)]
-UNMAPPED_OFFSETS = [0x004, 0x00C, 0x04C, 0x070, 0x100, 0xFFC]
+UNMAPPED_OFFSETS = [0x008, 0x00C, 0x04C, 0x070, 0x100, 0xFFC]
 SLOW_ETH_PERIOD_PS = 20000
 
 
@@ -73,6 +73,29 @@ async def test_rx_busy(dut) -> None:
         for p in range(regs.NIC_PORTS):
             data, _ = await tb.axil.read(p * regs.NIC_REGS_PORT_STRIDE + regs.REG_RX_BUSY_OFF)
             assert data == busy >> p & 1, f"port {p} busy {data}, want {busy >> p & 1}"
+
+
+@cocotb.test()
+async def test_datapath_reset(dut) -> None:
+    tb = await NicRegsTestBase.start(dut)
+    assert int(dut.tx_rst_o.value) == 0 and int(dut.rx_rst_o.value) == 0
+    for _ in range(20):
+        values = [random.getrandbits(32) for _ in range(regs.NIC_PORTS)]
+        strbs = [random.getrandbits(4) for _ in range(regs.NIC_PORTS)]
+        want = []
+        for p in range(regs.NIC_PORTS):
+            offset = p * regs.NIC_REGS_PORT_STRIDE + regs.REG_RESET_OFF
+            old, _ = await tb.axil.read(offset)
+            await tb.axil.write(offset, values[p], strbs[p])
+            want.append(values[p] & RESET_MASK if strbs[p] & 1 else old)
+        for p in range(regs.NIC_PORTS):
+            data, _ = await tb.axil.read(p * regs.NIC_REGS_PORT_STRIDE + regs.REG_RESET_OFF)
+            assert data == want[p], f"port {p} reset {data:#x}, want {want[p]:#x}"
+            tx_rst = int(dut.tx_rst_o.value) >> p & 1
+            rx_rst = int(dut.rx_rst_o.value) >> p & 1
+            assert tx_rst == want[p] >> regs.RESET_TX_BIT & 1, f"port {p} tx_rst {tx_rst}"
+            assert rx_rst == want[p] >> regs.RESET_RX_BIT & 1, f"port {p} rx_rst {rx_rst}"
+    await tb.check_outputs()
 
 
 @cocotb.test()

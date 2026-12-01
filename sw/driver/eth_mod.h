@@ -60,6 +60,9 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 
 // Per-port nic_regs block in the user BAR; matches hw/common/pkg/nic_regs_pkg.sv
 #define NIC_REGS_PORT_STRIDE 0x400
+#define NIC_REG_RESET	     0x004
+#define NIC_RESET_TX	     BIT(0)
+#define NIC_RESET_RX	     BIT(1)
 #define NIC_REG_RSS_CTRL     0x010
 #define NIC_REG_RSS_KEY	     0x014
 #define NIC_REG_RETA	     0x03C
@@ -278,6 +281,9 @@ struct net_device_priv {
 	// Polls rx_locked to drive the carrier while the interface is up
 	struct timer_list link_timer;
 
+	// Reopens the interface after a TX timeout
+	struct work_struct reset_task;
+
 	// Mirrors the hw flow table; aRFS fills it from softirq
 	spinlock_t flow_lock;
 	struct eth_flow flows[NIC_FLOW_ENTRIES];
@@ -316,6 +322,8 @@ int configure_tx(struct net_device_priv* xndev);
 extern const struct net_device_ops netdev_ops;
 int eth_open(struct net_device* net_dev);
 int eth_close(struct net_device* net_dev);
+void eth_datapath_reset(struct net_device_priv* xndev, bool assert);
+void eth_reset_task(struct work_struct* work);
 
 // eth_ethtool.c
 extern const struct ethtool_ops eth_ethtool_ops;

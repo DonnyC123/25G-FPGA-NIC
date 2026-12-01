@@ -17,6 +17,8 @@ RESP_OKAY = 0
 SETTLE_CYCLES = 64
 
 VERSION_IDX = regs.REG_VERSION_OFF // WORD_BYTES
+RESET_IDX = regs.REG_RESET_OFF // WORD_BYTES
+RESET_MASK = (1 << regs.RESET_W) - 1
 CTRL_IDX = regs.REG_RSS_CTRL_OFF // WORD_BYTES
 KEY_IDX = regs.REG_RSS_KEY_OFF // WORD_BYTES
 RETA_IDX = regs.REG_RETA_OFF // WORD_BYTES
@@ -69,7 +71,11 @@ def merge(old: int, new: int, strb: int) -> int:
 
 class NicRegsModel:
     def __init__(self) -> None:
-        self.regs: dict[int, int] = {VERSION_IDX: regs.NIC_REGS_VERSION, CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF}
+        self.regs: dict[int, int] = {
+            VERSION_IDX: regs.NIC_REGS_VERSION,
+            RESET_IDX: 0,
+            CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF,
+        }
         for k, word in enumerate(default_key_words()):
             self.regs[KEY_IDX + k] = word
         for k in range(regs.RETA_WORDS):
@@ -79,7 +85,10 @@ class NicRegsModel:
 
     def write(self, offset: int, data: int, strb: int) -> None:
         idx = (offset // WORD_BYTES) & IDX_MASK
-        if idx in self.regs and idx != VERSION_IDX:
+        if idx == RESET_IDX:
+            if strb & 1:
+                self.regs[idx] = data & RESET_MASK
+        elif idx in self.regs and idx != VERSION_IDX:
             self.regs[idx] = merge(self.regs[idx], data, strb)
 
     def read(self, offset: int) -> int:

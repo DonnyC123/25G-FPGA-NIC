@@ -2,6 +2,7 @@ import random
 from enum import Enum, auto
 
 import cocotb
+from cocotb.triggers import RisingEdge
 
 from hw.rx_parser.tb.parser_frames import KNOWN_FRAMES, random_frame
 from hw.tb_utils.axi_stream import AXI_WORD_BYTES
@@ -14,6 +15,7 @@ from hw.tx_tso.tb.tso_model import SACK_OPTS, TS_OPTS
 SLOW_AXI_PERIODS_PS = {"axi_clk": 8000, "eth_clk": 3102}
 MSS = 1448
 TSO_MIN_FIFO_FRAME = 1514
+RESET_SINK_WORDS = 40
 
 
 class Action(Enum):
@@ -187,6 +189,28 @@ async def test_reset_recovery(dut) -> None:
         await tb.send(tb.random_frame(200))
     await tb.finish()
     await tb.reset()
+    for _ in range(10):
+        await tb.send(tb.random_frame(200))
+    await tb.finish()
+
+
+@cocotb.test()
+async def test_reset_sinks_input(dut) -> None:
+    tb = await TxTestBase.start(dut)
+    for _ in range(5):
+        await tb.send(tb.random_frame(200))
+    await tb.finish()
+    dut.axi_rst.value = 1
+    dut.eth_rst.value = 1
+    for i in range(RESET_SINK_WORDS):
+        await tb.sequence.add_word(random.randbytes(AXI_WORD_BYTES), last=i % 7 == 6)
+    for _ in range(RESET_SINK_WORDS * 4):
+        if not tb.driver.busy():
+            break
+        await RisingEdge(dut.axi_clk)
+    assert not tb.driver.busy(), "s_axi stalled while in reset"
+    dut.axi_rst.value = 0
+    dut.eth_rst.value = 0
     for _ in range(10):
         await tb.send(tb.random_frame(200))
     await tb.finish()

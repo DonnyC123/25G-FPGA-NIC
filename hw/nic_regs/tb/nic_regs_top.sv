@@ -33,7 +33,9 @@ module nic_regs_top
   output logic [RETA_SIZE*RSS_QUEUE_W-1:0]   reta_o,
   output rx_chan_mask_t                      rx_chan_mask_o,
   output logic                               flow_cmd_valid_o,
-  output logic [$bits(flow_cmd_t)-1:0]       flow_cmd_o
+  output logic [$bits(flow_cmd_t)-1:0]       flow_cmd_o,
+  output logic [NIC_PORTS-1:0]               tx_rst_o,
+  output logic [NIC_PORTS-1:0]               rx_rst_o
 );
 
   axi4_lite_if s_axil ();
@@ -73,7 +75,9 @@ module nic_regs_top
       .reta_o          (reta),
       .rx_chan_mask_o  (rx_chan_mask),
       .flow_cmd_valid_o(flow_cmd_valid),
-      .flow_cmd_o      (flow_cmd)
+      .flow_cmd_o      (flow_cmd),
+      .tx_rst_o        (tx_rst_o),
+      .rx_rst_o        (rx_rst_o)
   );
 
   always_comb begin

@@ -60,6 +60,8 @@ module nic_top
   logic [NIC_PORTS-1:0]                                 rx_busy;
   logic [NIC_PORTS-1:0]                                 flow_cmd_valid;
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
+  logic [NIC_PORTS-1:0]                                 tx_soft_rst;
+  logic [NIC_PORTS-1:0]                                 rx_soft_rst;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -336,7 +338,9 @@ module nic_top
       .reta_o          (reta),
       .rx_chan_mask_o  (rx_chan_mask),
       .flow_cmd_valid_o(flow_cmd_valid),
-      .flow_cmd_o      (flow_cmd)
+      .flow_cmd_o      (flow_cmd),
+      .tx_rst_o        (tx_soft_rst),
+      .rx_rst_o        (rx_soft_rst)
   );
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port_rx
@@ -391,8 +395,8 @@ module nic_top
     always_comb begin
       rx_ready    = rx_reset_done[p] && rx_userclk_active[p] && gt_powergood[p];
       tx_ready    = tx_reset_done[p] && tx_userclk_active[p] && gt_powergood[p];
-      rx_link_rst = !rx_ready || axi_rst;
-      tx_link_rst = !tx_ready || axi_rst;
+      rx_link_rst = !rx_ready || axi_rst || rx_soft_rst[p];
+      tx_link_rst = !tx_ready || axi_rst || tx_soft_rst[p];
     end
 
     shift_reg #(
@@ -477,7 +481,7 @@ module nic_top
         .rss_key_i       (rss_key[p]),
         .udp_ports_en_i  (udp_ports_en[p]),
         .reta_i          (reta[p]),
-        .flow_rst        (cfg_eth_rst[p]),
+        .cfg_rst         (cfg_eth_rst[p]),
         .flow_cmd_valid_i(flow_cmd_valid[p]),
         .flow_cmd_i      (flow_cmd[p]),
         .locked_o        (rx_locked[p]),

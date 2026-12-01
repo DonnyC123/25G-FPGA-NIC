@@ -426,6 +426,12 @@ static void eth_irq_spread(struct net_device_priv* xndev) {
 				  cpumask_of(cpumask_local_spread(xndev->rx_chans[0], node)));
 }
 
+// Resets the port's TX and RX datapath; the rss, flow table and drop counters are kept
+void eth_datapath_reset(struct net_device_priv* xndev, bool assert) {
+	iowrite32(assert ? NIC_RESET_TX | NIC_RESET_RX : 0, xndev->regs + NIC_REG_RESET);
+	ioread32(xndev->regs + NIC_REG_RESET);
+}
+
 static int eth_up(struct net_device_priv* xndev) {
 	int rv;
 	int q;
@@ -450,6 +456,8 @@ static int eth_up(struct net_device_priv* xndev) {
 	eth_irq_spread(xndev);
 	eth_flow_restore(xndev);
 
+	// H2C has no data yet, so TX leaves reset on a frame boundary
+	eth_datapath_reset(xndev, false);
 	eth_rx_chans_write(xndev, true);
 	netif_start_queue(xndev->net_dev);
 	return 0;
@@ -529,6 +537,10 @@ int eth_close(struct net_device* net_dev) {
 	netif_carrier_off(net_dev);
 	netif_tx_disable(net_dev);
 
+	eth_rx_quiesce(xndev);
+	// TX in reset sinks H2C data, so even a wedged TX drains
+	eth_datapath_reset(xndev, true);
+
 	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
 
 	if (tx_ring && tx_ring->h2c_engine) {
@@ -557,13 +569,33 @@ int eth_close(struct net_device* net_dev) {
 		tx_ring->pending_desc = 0;
 	}
 
-	eth_rx_quiesce(xndev);
 	eth_rx_rmap_free(xndev);
 	eth_flow_flush(xndev, false);
 	for (int q = 0; q < xndev->num_rx_queues; q++)
 		rx_ring_down(xndev->rx_rings[q]);
 
 	return 0;
+}
+
+// A full close and open puts the datapath through reset and rebuilds both rings
+void eth_reset_task(struct work_struct* work) {
+	struct net_device_priv* xndev = container_of(work, struct net_device_priv, reset_task);
+	struct net_device* net_dev = xndev->net_dev;
+
+	rtnl_lock();
+	if (netif_running(net_dev)) {
+		eth_close(net_dev);
+		if (eth_open(net_dev))
+			netdev_err(net_dev, "reset failed to reopen\n");
+	}
+	rtnl_unlock();
+}
+
+static void eth_tx_timeout(struct net_device* net_dev, unsigned int txqueue) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+
+	netdev_warn(net_dev, "tx queue %u timed out, resetting\n", txqueue);
+	schedule_work(&xndev->reset_task);
 }
 
 // The hw drop counters count since the bitstream was loaded
@@ -637,6 +669,7 @@ const struct net_device_ops netdev_ops = {
 	.ndo_open = eth_open,
 	.ndo_stop = eth_close,
 	.ndo_start_xmit = eth_xmit_frame,
+	.ndo_tx_timeout = eth_tx_timeout,
 	.ndo_change_mtu = eth_change_mtu,
 	.ndo_features_check = eth_features_check,
 	.ndo_get_stats64 = eth_get_stats64,

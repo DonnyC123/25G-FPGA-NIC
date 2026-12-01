@@ -22,7 +22,7 @@ module rx_top
   input  logic [RSS_KEY_W-1:0]                  rss_key_i,
   input  logic                                  udp_ports_en_i,
   input  logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_i,
-  input  logic                                  flow_rst,
+  input  logic                                  cfg_rst,
   input  logic                                  flow_cmd_valid_i,
   input  flow_cmd_t                             flow_cmd_i,
 
@@ -98,7 +98,7 @@ module rx_top
       .rss_key_i       (rss_key_i),
       .udp_ports_en_i  (udp_ports_en_i),
       .reta_i          (reta_i),
-      .flow_rst        (flow_rst),
+      .flow_rst        (cfg_rst),
       .flow_cmd_valid_i(flow_cmd_valid_i),
       .flow_cmd_i      (flow_cmd_i),
       .eth_stream_o    (eth_stream),
@@ -183,12 +183,18 @@ module rx_top
 
   always_ff @(posedge eth_clk) begin
     if (eth_rst) begin
-      discard_q        <= 1'b0;
+      discard_q <= 1'b0;
+    end else begin
+      discard_q <= discard_d;
+    end
+  end
+
+  always_ff @(posedge eth_clk) begin
+    if (cfg_rst) begin
       overflow_drops_q <= '0;
       crc_drops_q      <= '0;
       pcs_drops_q      <= '0;
-    end else begin
-      discard_q        <= discard_d;
+    end else if (!eth_rst) begin
       overflow_drops_q <= overflow_drops_d;
       crc_drops_q      <= crc_drops_d;
       pcs_drops_q      <= pcs_drops_d;
