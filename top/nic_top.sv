@@ -2,6 +2,7 @@ module nic_top
   import rss_pkg::*;
   import nic_regs_pkg::*;
   import rx_meta_pkg::RX_META_BYTE_W;
+  import mac_filter_pkg::mac_filter_cfg_t;
 #(
   parameter int SCRAMBLER_BYPASS = 0
 ) (
@@ -121,6 +122,7 @@ module nic_top
   logic [NIC_PORTS-1:0]                 rx_watchdog_rst;
 
   rx_drops_t   [NIC_PORTS-1:0]          rx_drops;
+  mac_filter_cfg_t [NIC_PORTS-1:0]      filter_cfg;
   nic_status_t [NIC_PORTS-1:0]          status;
   logic [NIC_PORTS-1:0]                 sfp_mod_def0;
   logic [NIC_PORTS-1:0]                 sfp_los;
@@ -364,7 +366,8 @@ module nic_top
       .flow_cmd_o      (flow_cmd),
       .tx_rst_o        (tx_soft_rst),
       .rx_rst_o        (rx_soft_rst),
-      .tx_chan_mask_o  (tx_chan_mask)
+      .tx_chan_mask_o  (tx_chan_mask),
+      .filter_cfg_o    (filter_cfg)
   );
 
   for (genvar c = 0; c < NIC_TX_CHANNELS; c++) begin : g_h2c
@@ -547,12 +550,14 @@ module nic_top
         .cfg_rst          (cfg_eth_rst[p]),
         .flow_cmd_valid_i (flow_cmd_valid[p]),
         .flow_cmd_i       (flow_cmd[p]),
-        .locked_o         (rx_locked[p]),
+        .filter_cfg_i     (filter_cfg[p]),
+        .locked_o        (rx_locked[p]),
         .bitslip_o        (rx_bitslip[p]),
         .overflow_drops_o (rx_drops[p].overflow),
         .crc_drops_o      (rx_drops[p].crc),
         .pcs_drops_o      (rx_drops[p].pcs),
         .undersize_drops_o(rx_drops[p].undersize),
+        .filter_drops_o   (rx_drops[p].filter),
         .pcs_stream_o     (),
         .crc_drop_o       (),
         .fifo_cancel_o    (),

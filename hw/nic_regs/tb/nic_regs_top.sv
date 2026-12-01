@@ -1,6 +1,7 @@
 module nic_regs_top
   import rss_pkg::*;
   import nic_regs_pkg::*;
+  import mac_filter_pkg::mac_filter_cfg_t;
 (
   input  logic                               axi_clk,
   input  logic                               axi_rst,
@@ -36,7 +37,8 @@ module nic_regs_top
   output logic [$bits(flow_cmd_t)-1:0]       flow_cmd_o,
   output logic [NIC_PORTS-1:0]               tx_rst_o,
   output logic [NIC_PORTS-1:0]               rx_rst_o,
-  output tx_chan_mask_t                      tx_chan_mask_o
+  output tx_chan_mask_t                      tx_chan_mask_o,
+  output logic [$bits(mac_filter_cfg_t)-1:0] filter_cfg_o
 );
 
   axi4_lite_if s_axil ();
@@ -48,6 +50,7 @@ module nic_regs_top
   logic [NIC_PORTS-1:0]                                 flow_cmd_valid;
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
   tx_chan_mask_t [NIC_PORTS-1:0]                        tx_chan_mask;
+  mac_filter_cfg_t [NIC_PORTS-1:0]                      filter_cfg;
 
   always_comb begin
     s_axil.awaddr  = s_axil_awaddr;
@@ -80,7 +83,8 @@ module nic_regs_top
       .flow_cmd_o      (flow_cmd),
       .tx_rst_o        (tx_rst_o),
       .rx_rst_o        (rx_rst_o),
-      .tx_chan_mask_o  (tx_chan_mask)
+      .tx_chan_mask_o  (tx_chan_mask),
+      .filter_cfg_o    (filter_cfg)
   );
 
   always_comb begin
@@ -99,6 +103,7 @@ module nic_regs_top
     flow_cmd_valid_o = flow_cmd_valid[0];
     flow_cmd_o       = flow_cmd[0];
     tx_chan_mask_o   = tx_chan_mask[0];
+    filter_cfg_o     = filter_cfg[0];
   end
 
 endmodule

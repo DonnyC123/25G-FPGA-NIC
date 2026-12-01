@@ -10,3 +10,14 @@ verilog_library(
         "//hw/rtl_utils:crc32_word",
     ],
 )
+
+verilog_library(
+    name = "mac_filter",
+    srcs = ["mac_filter.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:crc32_pkg",
+        "//hw/common/pkg:mac_filter_pkg",
+        "//hw/common/pkg:pcs_pkg",
+    ],
+)

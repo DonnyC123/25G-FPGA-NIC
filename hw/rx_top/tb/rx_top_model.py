@@ -1,3 +1,7 @@
+import zlib
+from dataclasses import dataclass
+
+from hw.common.pkg import mac_filter_pkg as filt
 from hw.common.pkg import parser_pkg as parse_pkg
 from hw.common.pkg import rx_meta_pkg as meta_pkg
 from hw.common.pkg.rx_meta_pkg import rx_meta_t
@@ -7,6 +11,41 @@ from hw.rx_parser.tb.rx_parser_model import VLAN_TYPES, parse
 from hw.rx_rss.tb.rss_model import expected_rss
 
 META_BYTES = meta_pkg.RX_META_BYTES
+BROADCAST = b"\xff" * filt.ETH_ADDR_BYTES
+CRC_W = 32
+
+
+def mc_hash_bucket(dmac: bytes) -> int:
+    crc = ~zlib.crc32(dmac) & ((1 << CRC_W) - 1)
+    return crc >> (CRC_W - filt.MC_HASH_W)
+
+
+@dataclass
+class MacFilter:
+    addr: bytes = bytes(filt.ETH_ADDR_BYTES)
+    mc_hash: int = 0
+    promisc: bool = True
+    allmulti: bool = False
+
+    def accepts(self, frame: bytes) -> bool:
+        dmac = frame[: filt.ETH_ADDR_BYTES]
+        if self.promisc or dmac in (BROADCAST, self.addr):
+            return True
+        if not dmac[0] & 1:
+            return False
+        return self.allmulti or bool(self.mc_hash >> mc_hash_bucket(dmac) & 1)
+
+    def packed(self) -> int:
+        fields = {
+            "promisc": int(self.promisc),
+            "allmulti": int(self.allmulti),
+            "mc_hash": self.mc_hash,
+            "addr": int.from_bytes(self.addr, "little"),
+        }
+        value = 0
+        for name, width in filt.mac_filter_cfg_t.WIDTHS:
+            value = (value << width) | fields[name]
+        return value
 
 
 def be16(data: bytes, offset: int) -> int:

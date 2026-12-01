@@ -1,6 +1,7 @@
 module nic_regs
   import rss_pkg::*;
   import nic_regs_pkg::*;
+  import mac_filter_pkg::*;
 (
   input  logic                                                              axi_clk,
   input  logic                                                              axi_rst,
@@ -19,17 +20,18 @@ module nic_regs
   output flow_cmd_t         [NIC_PORTS-1:0]                                 flow_cmd_o,
   output logic              [NIC_PORTS-1:0]                                 tx_rst_o,
   output logic              [NIC_PORTS-1:0]                                 rx_rst_o,
-  output tx_chan_mask_t     [NIC_PORTS-1:0]                                 tx_chan_mask_o
+  output tx_chan_mask_t     [NIC_PORTS-1:0]                                 tx_chan_mask_o,
+  output mac_filter_cfg_t   [NIC_PORTS-1:0]                                 filter_cfg_o
 );
 
-  localparam int                        SLOT_W       = $clog2(RSS_REGS_WORDS);
+  localparam int                        SLOT_W       = $clog2(RX_CFG_WORDS);
   localparam int                        DROPS_SLOT_W = $clog2(RX_DROPS_WORDS);
   localparam int                        TUPLE_SLOT_W = $clog2(FLOW_TUPLE_WORDS);
 
   localparam logic [NIC_REGS_IDX_W-1:0] VERSION_IDX  = NIC_REGS_IDX_W'(REG_VERSION_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] RESET_IDX    = NIC_REGS_IDX_W'(REG_RESET_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] TX_CHAN_IDX  = NIC_REGS_IDX_W'(REG_TX_CHAN_OFF / NIC_REGS_WORD_BYTES);
-  localparam logic [NIC_REGS_IDX_W-1:0] RSS_IDX      = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] CFG_IDX      = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] STATUS_IDX   = NIC_REGS_IDX_W'(REG_STATUS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] DROPS_IDX    = NIC_REGS_IDX_W'(REG_RX_DROPS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] BUSY_IDX     = NIC_REGS_IDX_W'(REG_RX_BUSY_OFF / NIC_REGS_WORD_BYTES);
@@ -42,10 +44,17 @@ module nic_regs
     $error("s_axil.DATA_W (%0d) must be %0d", s_axil.DATA_W, NIC_REGS_DATA_W);
   end
 
-  localparam rss_regs_t RESET_REGS = '{reta: '0, key: {<<NIC_REGS_DATA_W{RSS_DEFAULT_KEY}}, ctrl: '0};
+  localparam rx_cfg_regs_t RESET_REGS = '{
+      filter: NIC_REGS_DATA_W'(1 << FILTER_PROMISC_BIT),
+      mc_hash: '0,
+      mac: '0,
+      reta: '0,
+      key: {<<NIC_REGS_DATA_W{RSS_DEFAULT_KEY}},
+      ctrl: '0
+  };
 
-  function automatic rss_regs_t reset_regs(input int p);
-    rss_regs_t r;
+  function automatic rx_cfg_regs_t reset_regs(input int p);
+    rx_cfg_regs_t r;
     r = RESET_REGS;
     r.ctrl[RSS_CTRL_CHAN_OFF+:NIC_RX_CHANNELS] = rx_chan_mask_t'(1 << p);
     return r;
@@ -84,8 +93,8 @@ module nic_regs
   logic      [NIC_REGS_IDX_W-1:0]      rd_idx;
   logic      [NIC_REGS_IDX_W-1:0]      wr_slot;
   logic      [NIC_REGS_IDX_W-1:0]      rd_slot;
-  logic                                wr_rss;
-  logic                                rd_rss;
+  logic                                wr_cfg;
+  logic                                rd_cfg;
   logic      [NIC_REGS_IDX_W-1:0]      rd_drops_slot;
   logic                                rd_drops;
   logic      [NIC_REGS_IDX_W-1:0]      wr_tuple_slot;
@@ -101,8 +110,8 @@ module nic_regs
   logic      [NIC_REGS_DATA_W-1:0]     wr_data;
   logic      [NIC_REGS_DATA_W-1:0]     rd_data;
 
-  rss_cfg_t  [NIC_PORTS-1:0]           cfg_d;
-  rss_cfg_t  [NIC_PORTS-1:0]           cfg_q;
+  rx_cfg_t   [NIC_PORTS-1:0]           cfg_d;
+  rx_cfg_t   [NIC_PORTS-1:0]           cfg_q;
   logic      [NIC_PORTS-1:0]           dirty_d;
   logic      [NIC_PORTS-1:0]           dirty_q;
   logic      [NIC_PORTS-1:0]           handshake_ready;
@@ -143,10 +152,10 @@ module nic_regs
     rd_port_ok = rd_sel < NIC_REGS_PORT_SEL_W'(NIC_PORTS);
     wr_idx     = s_axil.awaddr[NIC_REGS_PORT_ADDR_W-1:2];
     rd_idx     = s_axil.araddr[NIC_REGS_PORT_ADDR_W-1:2];
-    wr_slot    = wr_idx - RSS_IDX;
-    rd_slot    = rd_idx - RSS_IDX;
-    wr_rss     = wr_port_ok && wr_slot < NIC_REGS_IDX_W'(RSS_REGS_WORDS);
-    rd_rss     = rd_port_ok && rd_slot < NIC_REGS_IDX_W'(RSS_REGS_WORDS);
+    wr_slot    = wr_idx - CFG_IDX;
+    rd_slot    = rd_idx - CFG_IDX;
+    wr_cfg     = wr_port_ok && wr_slot < NIC_REGS_IDX_W'(RX_CFG_WORDS);
+    rd_cfg     = rd_port_ok && rd_slot < NIC_REGS_IDX_W'(RX_CFG_WORDS);
     rd_drops_slot = rd_idx - DROPS_IDX;
     rd_drops      = rd_port_ok && rd_drops_slot < NIC_REGS_IDX_W'(RX_DROPS_WORDS);
     wr_tuple_slot = wr_idx - TUPLE_IDX;
@@ -174,7 +183,7 @@ module nic_regs
     if (rd_port_ok && rd_idx == TX_CHAN_IDX) begin
       rd_data = NIC_REGS_DATA_W'(tx_chan_q[rd_port]);
     end
-    if (rd_rss) begin
+    if (rd_cfg) begin
       rd_data = cfg_q[rd_port].words[rd_slot[SLOT_W-1:0]];
     end
     if (rd_port_ok && rd_idx == STATUS_IDX) begin
@@ -221,7 +230,7 @@ module nic_regs
       end
     end
 
-    if (wr_fire && wr_rss) begin
+    if (wr_fire && wr_cfg) begin
       cfg_d[wr_port].words[wr_slot[SLOT_W-1:0]] = wr_data;
       dirty_d[wr_port]                          = 1'b1;
     end
@@ -288,11 +297,11 @@ module nic_regs
   end
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port
-    rss_regs_t apply_regs;
-    logic      apply;
-    rss_regs_t eth_regs_d;
-    rss_regs_t eth_regs_q;
-    logic      [$bits(nic_status_t)-1:0] status_sync [2];
+    rx_cfg_regs_t apply_regs;
+    logic         apply;
+    rx_cfg_regs_t eth_regs_d;
+    rx_cfg_regs_t eth_regs_q;
+    logic         [$bits(nic_status_t)-1:0] status_sync [2];
 
     shift_reg #(
         .DATA_W    ($bits(nic_status_t)),
@@ -322,7 +331,7 @@ module nic_regs
     );
 
     handshake_cdc #(
-        .DATA_W($bits(rss_regs_t))
+        .DATA_W($bits(rx_cfg_regs_t))
     ) handshake_cdc_inst (
         .src_clk    (axi_clk),
         .src_rst    (axi_rst),
@@ -364,6 +373,11 @@ module nic_regs
       rss_key_o[p]      = {<<NIC_REGS_DATA_W{eth_regs_q.key}};
       reta_o[p]         = eth_regs_q.reta;
       udp_ports_en_o[p] = eth_regs_q.ctrl[RSS_CTRL_UDP_PORTS_BIT];
+
+      filter_cfg_o[p].addr     = ETH_ADDR_W'(eth_regs_q.mac);
+      filter_cfg_o[p].mc_hash  = eth_regs_q.mc_hash;
+      filter_cfg_o[p].promisc  = eth_regs_q.filter[FILTER_PROMISC_BIT];
+      filter_cfg_o[p].allmulti = eth_regs_q.filter[FILTER_ALLMULTI_BIT];
     end
   end
 

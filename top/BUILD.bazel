@@ -5,6 +5,7 @@ verilog_library(
     srcs = ["nic_top.sv"],
     visibility = ["//tools:__pkg__"],
     deps = [
+        "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:nic_regs_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/common/pkg:rx_meta_pkg",

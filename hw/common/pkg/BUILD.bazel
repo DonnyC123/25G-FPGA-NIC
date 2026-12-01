@@ -39,7 +39,15 @@ sv_pkg(
 )
 
 sv_pkg(
+    name = "mac_filter_pkg",
+    visibility = ["//visibility:public"],
+)
+
+sv_pkg(
     name = "nic_regs_pkg",
     visibility = ["//visibility:public"],
-    deps = [":rss_pkg"],
+    deps = [
+        ":mac_filter_pkg",
+        ":rss_pkg",
+    ],
 )

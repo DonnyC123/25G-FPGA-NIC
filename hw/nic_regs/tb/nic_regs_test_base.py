@@ -3,6 +3,7 @@ from typing import Self
 import cocotb
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge
 
+from hw.common.pkg import mac_filter_pkg as filt
 from hw.common.pkg import nic_regs_pkg as regs
 from hw.common.pkg import rss_pkg as pkg
 from hw.tb_utils.axi4_lite import Axi4LiteMaster
@@ -24,6 +25,9 @@ NARROW_MASKS = {RESET_IDX: RESET_MASK, TX_CHAN_IDX: (1 << regs.NIC_TX_CHANNELS) 
 CTRL_IDX = regs.REG_RSS_CTRL_OFF // WORD_BYTES
 KEY_IDX = regs.REG_RSS_KEY_OFF // WORD_BYTES
 RETA_IDX = regs.REG_RETA_OFF // WORD_BYTES
+MAC_IDX = regs.REG_MAC_OFF // WORD_BYTES
+MC_HASH_IDX = regs.REG_MC_HASH_OFF // WORD_BYTES
+FILTER_IDX = regs.REG_FILTER_OFF // WORD_BYTES
 TUPLE_IDX = regs.REG_FLOW_TUPLE_OFF // WORD_BYTES
 FLOW_IDLE_POLLS = 64
 
@@ -78,11 +82,16 @@ class NicRegsModel:
             RESET_IDX: 0,
             TX_CHAN_IDX: 1,
             CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF,
+            FILTER_IDX: 1 << regs.FILTER_PROMISC_BIT,
         }
         for k, word in enumerate(default_key_words()):
             self.regs[KEY_IDX + k] = word
         for k in range(regs.RETA_WORDS):
             self.regs[RETA_IDX + k] = 0
+        for k in range(regs.MAC_WORDS):
+            self.regs[MAC_IDX + k] = 0
+        for k in range(regs.MC_HASH_WORDS):
+            self.regs[MC_HASH_IDX + k] = 0
         for k in range(regs.FLOW_TUPLE_WORDS):
             self.regs[TUPLE_IDX + k] = 0
 
@@ -122,6 +131,20 @@ class NicRegsModel:
     @property
     def tx_chan_mask(self) -> int:
         return self.regs[TX_CHAN_IDX]
+
+    def words(self, base: int, count: int) -> int:
+        return sum(self.regs[base + k] << (regs.NIC_REGS_DATA_W * k) for k in range(count))
+
+    @property
+    def filter_cfg(self) -> int:
+        ctrl = self.regs[FILTER_IDX]
+        return pack_fields(
+            filt.mac_filter_cfg_t.WIDTHS,
+            promisc=ctrl >> regs.FILTER_PROMISC_BIT,
+            allmulti=ctrl >> regs.FILTER_ALLMULTI_BIT,
+            mc_hash=self.words(MC_HASH_IDX, regs.MC_HASH_WORDS),
+            addr=self.words(MAC_IDX, regs.MAC_WORDS),
+        )
 
 
 class NicRegsTestBase:
@@ -177,6 +200,7 @@ class NicRegsTestBase:
             and int(self.dut.udp_ports_en_o.value) == self.model.udp_ports_en
             and int(self.dut.rx_chan_mask_o.value) == self.model.chan_mask
             and int(self.dut.tx_chan_mask_o.value) == self.model.tx_chan_mask
+            and int(self.dut.filter_cfg_o.value) == self.model.filter_cfg
         )
 
     async def check_outputs(self) -> None:
@@ -191,5 +215,6 @@ class NicRegsTestBase:
             f"vs {self.model.reta:#x}, udp {int(self.dut.udp_ports_en_o.value)} "
             f"vs {self.model.udp_ports_en}, chan {int(self.dut.rx_chan_mask_o.value):#x} "
             f"vs {self.model.chan_mask:#x}, tx chan {int(self.dut.tx_chan_mask_o.value):#x} "
-            f"vs {self.model.tx_chan_mask:#x}"
+            f"vs {self.model.tx_chan_mask:#x}, filter {int(self.dut.filter_cfg_o.value):#x} "
+            f"vs {self.model.filter_cfg:#x}"
         )

@@ -1,9 +1,12 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ":%s: " fmt, __func__
 
+#include <linux/crc32.h>
 #include <linux/if_ether.h>
 #include <linux/etherdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/iopoll.h>
+
+#include <asm/unaligned.h>
 
 #include <net/checksum.h>
 #include <net/ip.h>
@@ -666,6 +669,7 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 	u32 undersize = ioread32(xndev->regs + NIC_REG_RX_UNDERSIZE);
 	stats->rx_length_errors += undersize;
 	stats->rx_errors += stats->rx_crc_errors + stats->rx_frame_errors + undersize;
+	stats->rx_otherhost_dropped = ioread32(xndev->regs + NIC_REG_RX_FILTER);
 }
 
 // The hw segments IPv4/TCP only, within these mss and header limits
@@ -700,6 +704,42 @@ static int eth_set_features(struct net_device* net_dev, netdev_features_t featur
 	return 0;
 }
 
+void eth_mac_write(struct net_device_priv* xndev) {
+	const u8* addr = xndev->net_dev->dev_addr;
+
+	iowrite32(get_unaligned_le32(addr), xndev->regs + NIC_REG_MAC_LO);
+	iowrite32(get_unaligned_le16(addr + 4), xndev->regs + NIC_REG_MAC_HI);
+}
+
+static int eth_set_mac_address(struct net_device* net_dev, void* p) {
+	int rv = eth_mac_addr(net_dev, p);
+	if (rv)
+		return rv;
+
+	eth_mac_write(netdev_priv(net_dev));
+	return 0;
+}
+
+// The hw drops frames for other hosts unless promisc; multicast hashes into 64 buckets
+static void eth_set_rx_mode(struct net_device* net_dev) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+	struct netdev_hw_addr* ha;
+	u32 filter = 0;
+	u64 hash = 0;
+
+	if (net_dev->flags & IFF_PROMISC)
+		filter |= NIC_FILTER_PROMISC;
+	if (net_dev->flags & IFF_ALLMULTI)
+		filter |= NIC_FILTER_ALLMULTI;
+	netdev_for_each_mc_addr(ha, net_dev) {
+		hash |= BIT_ULL(ether_crc_le(ETH_ALEN, ha->addr) >> NIC_MC_HASH_SHIFT);
+	}
+
+	iowrite32(lower_32_bits(hash), xndev->regs + NIC_REG_MC_HASH_LO);
+	iowrite32(upper_32_bits(hash), xndev->regs + NIC_REG_MC_HASH_HI);
+	iowrite32(filter, xndev->regs + NIC_REG_FILTER);
+}
+
 const struct net_device_ops netdev_ops = {
 	.ndo_open = eth_open,
 	.ndo_stop = eth_close,
@@ -710,4 +750,7 @@ const struct net_device_ops netdev_ops = {
 	.ndo_get_stats64 = eth_get_stats64,
 	.ndo_set_features = eth_set_features,
 	.ndo_rx_flow_steer = eth_rx_flow_steer,
+	.ndo_set_mac_address = eth_set_mac_address,
+	.ndo_set_rx_mode = eth_set_rx_mode,
+	.ndo_validate_addr = eth_validate_addr,
 };

@@ -137,7 +137,9 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	net_dev->hw_features |= NETIF_F_NTUPLE;
 	net_dev->features |= NETIF_F_NTUPLE;
 
+	net_dev->priv_flags |= IFF_LIVE_ADDR_CHANGE;
 	eth_hw_addr_set(net_dev, mac_addr);
+	eth_mac_write(xndev);
 
 	SET_NETDEV_DEV(net_dev, &pdev->dev);
 	net_dev->dev.parent = &pdev->dev;

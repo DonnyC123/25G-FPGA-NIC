@@ -6,6 +6,7 @@ verilog_library(
     visibility = ["//visibility:public"],
     deps = [
         "//hw/common/pkg:csum_pkg",
+        "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:parser_pkg",
         "//hw/common/pkg:pcs_pkg",
         "//hw/common/pkg:rss_pkg",
@@ -15,6 +16,7 @@ verilog_library(
         "//hw/rx_csum/rtl:rx_csum",
         "//hw/rx_fifo/rtl:rx_fifo_ctrl",
         "//hw/rx_mac/rtl:crc_checker",
+        "//hw/rx_mac/rtl:mac_filter",
         "//hw/rx_pcs/rtl:rx_pcs",
         "//hw/rx_rss/rtl:rx_rss",
     ],

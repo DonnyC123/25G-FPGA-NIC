@@ -7,6 +7,7 @@ from hw.common.pkg import pcs_pkg, rss_pkg
 from hw.common.pkg.rx_meta_pkg import RX_META_TYPE_OFF
 from hw.rx_parser.tb.parser_frames import valid_frame
 from hw.rx_rss.tb.rss_model import HashType
+from hw.rx_top.tb.rx_top_model import BROADCAST, MacFilter, mc_hash_bucket
 from hw.rx_top.tb.rx_top_test_base import RxTopTestBase
 from hw.tb_utils.net.packets import ETH_MAX_LEN, random_ip_frame
 from hw.tb_utils.net.pcs_blocks import corruptions, encode
@@ -32,8 +33,33 @@ ACTION_WEIGHTS = {
 }
 
 
+MIN_LEN = pcs_pkg.ETH_MIN_FRAME_BYTES - pcs_pkg.ETH_FCS_BYTES
+MC_GROUPS = 4
+
+
 def random_lane() -> int:
     return random.choice((0, 4))
+
+
+def random_unicast() -> bytes:
+    return bytes([random.randrange(256) & 0xFE]) + random.randbytes(5)
+
+
+def random_multicast() -> bytes:
+    return bytes([random.randrange(256) | 1]) + random.randbytes(5)
+
+
+def addressed_frame(dmac: bytes) -> bytes:
+    return dmac + random.randbytes(random.randint(MIN_LEN, 128) - len(dmac))
+
+
+def random_mac_filter() -> MacFilter:
+    return MacFilter(
+        addr=random_unicast(),
+        mc_hash=random.getrandbits(64),
+        promisc=random.random() < 0.2,
+        allmulti=random.random() < 0.2,
+    )
 
 
 @cocotb.test()
@@ -140,14 +166,65 @@ async def test_bad_fcs_dropped(dut) -> None:
 async def test_undersize_dropped(dut) -> None:
     tb = await RxTopTestBase.start(dut)
     seq = tb.sequence
-    min_len = pcs_pkg.ETH_MIN_FRAME_BYTES - pcs_pkg.ETH_FCS_BYTES
     for lane in (0, 4):
-        for length in range(min_len - 9, min_len + 9):
+        for length in range(MIN_LEN - 9, MIN_LEN + 9):
             await seq.add_frame(random.randbytes(length), lane)
             await seq.add_idle(random.randint(0, 2))
     await tb.finish()
     short = tb.drops()["undersize_drops_o"] - tb.base_drops["undersize_drops_o"]
     assert short == 18, f"counted {short} undersize drops, want 18"
+
+
+@cocotb.test()
+async def test_mac_filter_unicast(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    own = random_unicast()
+    await tb.set_filter(MacFilter(addr=own, promisc=False))
+    for _ in range(80):
+        dmac = random.choice((own, BROADCAST, random_unicast(), random_multicast()))
+        await seq.add_frame(addressed_frame(dmac), random_lane())
+        await seq.add_idle(random.randint(0, 2))
+    await tb.finish()
+    assert seq.filtered > 0, "no frame was filtered"
+
+
+@cocotb.test()
+async def test_mac_filter_multicast(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    groups = [random_multicast() for _ in range(MC_GROUPS)]
+    mc_hash = sum(1 << mc_hash_bucket(group) for group in groups)
+    await tb.set_filter(MacFilter(addr=random_unicast(), mc_hash=mc_hash, promisc=False))
+    for _ in range(60):
+        dmac = random.choice(groups) if random.random() < 0.5 else random_multicast()
+        await seq.add_frame(addressed_frame(dmac), random_lane())
+        await seq.add_idle(random.randint(0, 2))
+    filtered = seq.filtered
+    await tb.set_filter(MacFilter(addr=random_unicast(), promisc=False, allmulti=True))
+    for _ in range(20):
+        await seq.add_frame(addressed_frame(random_multicast()), random_lane())
+    await tb.finish()
+    assert filtered > 0, "no multicast frame was filtered"
+    assert seq.filtered == filtered, "allmulti filtered a multicast frame"
+
+
+@cocotb.test()
+async def test_mac_filter_random(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    for _ in range(6):
+        mac_filter = random_mac_filter()
+        await tb.set_filter(mac_filter)
+        dmacs = (mac_filter.addr, BROADCAST, random_unicast(), random_multicast())
+        for _ in range(30):
+            frame = addressed_frame(random.choice(dmacs))
+            if random.random() < 0.15:
+                await seq.add_bad_fcs_frame(frame, random_lane())
+            else:
+                await seq.add_frame(frame, random_lane())
+            await seq.add_idle(random.randint(0, 2))
+    await tb.finish()
 
 
 @cocotb.test()

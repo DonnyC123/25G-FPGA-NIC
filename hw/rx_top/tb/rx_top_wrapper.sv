@@ -1,5 +1,6 @@
 module rx_top_wrapper
   import rss_pkg::*;
+  import mac_filter_pkg::mac_filter_cfg_t;
 #(
   parameter int DIN_W        = 64,
   parameter int M_AXI_W      = 256,
@@ -19,6 +20,7 @@ module rx_top_wrapper
   input  logic [RSS_KEY_W-1:0]                  rss_key_i,
   input  logic                                  udp_ports_en_i,
   input  logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_i,
+  input  logic [$bits(mac_filter_cfg_t)-1:0]    filter_cfg_i,
 
   output logic                                  locked_o,
   output logic                                  bitslip_o,
@@ -26,7 +28,8 @@ module rx_top_wrapper
   output logic [DROP_COUNT_W-1:0]               overflow_drops_o,
   output logic [DROP_COUNT_W-1:0]               crc_drops_o,
   output logic [DROP_COUNT_W-1:0]               pcs_drops_o,
-  output logic [DROP_COUNT_W-1:0]               undersize_drops_o
+  output logic [DROP_COUNT_W-1:0]               undersize_drops_o,
+  output logic [DROP_COUNT_W-1:0]               filter_drops_o
 );
 
   axi_stream_if #(.DATA_W(M_AXI_W)) m_axi ();
@@ -51,12 +54,14 @@ module rx_top_wrapper
       .cfg_rst          (eth_rst),
       .flow_cmd_valid_i (1'b0),
       .flow_cmd_i       ('0),
-      .locked_o         (locked_o),
+      .filter_cfg_i     (filter_cfg_i),
+      .locked_o        (locked_o),
       .bitslip_o        (bitslip_o),
       .overflow_drops_o (overflow_drops_o),
       .crc_drops_o      (crc_drops_o),
       .pcs_drops_o      (pcs_drops_o),
       .undersize_drops_o(undersize_drops_o),
+      .filter_drops_o   (filter_drops_o),
       .pcs_stream_o     (),
       .crc_drop_o       (),
       .fifo_cancel_o    (),

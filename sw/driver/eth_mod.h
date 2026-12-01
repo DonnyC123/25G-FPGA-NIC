@@ -68,12 +68,21 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_RSS_CTRL     0x010
 #define NIC_REG_RSS_KEY	     0x014
 #define NIC_REG_RETA	     0x03C
+#define NIC_REG_MAC_LO	     0x04C
+#define NIC_REG_MAC_HI	     0x050
+#define NIC_REG_MC_HASH_LO   0x054
+#define NIC_REG_MC_HASH_HI   0x058
+#define NIC_REG_FILTER	     0x05C
+#define NIC_FILTER_PROMISC   BIT(0)
+#define NIC_FILTER_ALLMULTI  BIT(1)
+#define NIC_MC_HASH_SHIFT    26
 #define NIC_REG_STATUS	     0x080
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
 #define NIC_REG_RX_UNDERSIZE 0x090
-#define NIC_REG_RX_BUSY	     0x094
+#define NIC_REG_RX_FILTER    0x094
+#define NIC_REG_RX_BUSY	     0x098
 #define NIC_REG_FLOW_TUPLE   0x0A0
 #define NIC_REG_FLOW_CMD     0x0C4
 #define FLOW_CMD_CHAN_SHIFT  8
@@ -346,6 +355,7 @@ int eth_open(struct net_device* net_dev);
 int eth_close(struct net_device* net_dev);
 void eth_datapath_reset(struct net_device_priv* xndev, bool assert);
 void eth_reset_task(struct work_struct* work);
+void eth_mac_write(struct net_device_priv* xndev);
 
 // eth_ethtool.c
 extern const struct ethtool_ops eth_ethtool_ops;

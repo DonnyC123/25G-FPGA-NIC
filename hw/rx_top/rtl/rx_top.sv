@@ -4,6 +4,7 @@ module rx_top
   import rss_pkg::*;
   import csum_pkg::*;
   import rx_meta_pkg::*;
+  import mac_filter_pkg::mac_filter_cfg_t;
 #(
   parameter int DIN_W        = 64,
   parameter int GOOD_COUNT   = 64,
@@ -25,6 +26,7 @@ module rx_top
   input  logic                                  cfg_rst,
   input  logic                                  flow_cmd_valid_i,
   input  flow_cmd_t                             flow_cmd_i,
+  input  mac_filter_cfg_t                       filter_cfg_i,
 
   output logic                                  locked_o,
   output logic                                  bitslip_o,
@@ -33,8 +35,9 @@ module rx_top
   output logic [DROP_COUNT_W-1:0]               crc_drops_o,
   output logic [DROP_COUNT_W-1:0]               pcs_drops_o,
   output logic [DROP_COUNT_W-1:0]               undersize_drops_o,
+  output logic [DROP_COUNT_W-1:0]               filter_drops_o,
 
-  output rx_eth_stream_t                        pcs_stream_o,
+  output rx_eth_stream_t                       pcs_stream_o,
   output logic                                  crc_drop_o,
   output logic                                  fifo_cancel_o,
 
@@ -58,8 +61,10 @@ module rx_top
   logic [WORDS_W-1:0]      words_q;
   logic                    undersize;
   logic                    undersize_q;
+  logic                    filter_drop;
+  logic                    filter_drop_q;
 
-  rss_meta_t               rss;
+  rss_meta_t              rss;
   logic [CSUM_W-1:0]       csum;
   logic [CSUM_W-1:0]       csum_q;
   rx_meta_t                meta;
@@ -72,6 +77,7 @@ module rx_top
   logic                    crc_error;
   logic                    pcs_error;
   logic                    undersize_error;
+  logic                    filter_error;
 
   logic [DROP_COUNT_W-1:0] overflow_drops_d;
   logic [DROP_COUNT_W-1:0] overflow_drops_q;
@@ -81,6 +87,8 @@ module rx_top
   logic [DROP_COUNT_W-1:0] pcs_drops_q;
   logic [DROP_COUNT_W-1:0] undersize_drops_d;
   logic [DROP_COUNT_W-1:0] undersize_drops_q;
+  logic [DROP_COUNT_W-1:0] filter_drops_d;
+  logic [DROP_COUNT_W-1:0] filter_drops_q;
 
   rx_pcs #(
       .DIN_W       (DIN_W),
@@ -102,6 +110,14 @@ module rx_top
       .rst         (eth_rst),
       .eth_stream_i(pcs_stream),
       .drop_o      (crc_drop)
+  );
+
+  mac_filter mac_filter_inst (
+      .clk         (eth_clk),
+      .rst         (eth_rst),
+      .eth_stream_i(pcs_stream),
+      .cfg_i       (filter_cfg_i),
+      .drop_o      (filter_drop)
   );
 
   rx_rss rx_rss_inst (
@@ -181,6 +197,17 @@ module rx_top
       .data_o(undersize_q)
   );
 
+  data_pipeline #(
+      .DATA_W    ($bits(filter_drop)),
+      .PIPE_DEPTH(RX_RSS_LATENCY),
+      .RST_EN    (1)
+  ) filter_pipeline_inst (
+      .clk   (eth_clk),
+      .rst   (eth_rst),
+      .data_i(filter_drop),
+      .data_o(filter_drop_q)
+  );
+
   always_comb begin
     meta           = '0;
     meta.hash      = rss.hash;
@@ -196,7 +223,7 @@ module rx_top
 
   always_comb begin
     fifo_stream      = eth_stream;
-    fifo_stream.drop = eth_stream.drop || crc_drop_q || undersize_q;
+    fifo_stream.drop = eth_stream.drop || crc_drop_q || undersize_q || filter_drop_q;
     if (discard_q) begin
       fifo_stream.valid = 1'b0;
     end
@@ -207,6 +234,7 @@ module rx_top
     pcs_error       = eth_stream.drop && !discard_q;
     undersize_error = undersize_q && !eth_stream.drop && !discard_q;
     crc_error       = crc_drop_q && !undersize_q && !eth_stream.drop && !discard_q;
+    filter_error    = filter_drop_q && !crc_drop_q && !undersize_q && !eth_stream.drop && !discard_q;
   end
 
   always_comb begin
@@ -214,6 +242,7 @@ module rx_top
     crc_drops_d       = crc_drops_q;
     pcs_drops_d       = pcs_drops_q;
     undersize_drops_d = undersize_drops_q;
+    filter_drops_d    = filter_drops_q;
 
     if (overflow_drop) begin
       overflow_drops_d = overflow_drops_q + 1'b1;
@@ -229,6 +258,10 @@ module rx_top
 
     if (undersize_error) begin
       undersize_drops_d = undersize_drops_q + 1'b1;
+    end
+
+    if (filter_error) begin
+      filter_drops_d = filter_drops_q + 1'b1;
     end
   end
 
@@ -246,11 +279,13 @@ module rx_top
       crc_drops_q       <= '0;
       pcs_drops_q       <= '0;
       undersize_drops_q <= '0;
+      filter_drops_q    <= '0;
     end else if (!eth_rst) begin
       overflow_drops_q  <= overflow_drops_d;
       crc_drops_q       <= crc_drops_d;
       pcs_drops_q       <= pcs_drops_d;
       undersize_drops_q <= undersize_drops_d;
+      filter_drops_q    <= filter_drops_d;
     end
   end
 
@@ -272,6 +307,7 @@ module rx_top
   assign crc_drops_o       = crc_drops_q;
   assign pcs_drops_o       = pcs_drops_q;
   assign undersize_drops_o = undersize_drops_q;
+  assign filter_drops_o    = filter_drops_q;
   assign pcs_stream_o      = pcs_stream;
   assign crc_drop_o        = crc_drop;
   assign fifo_cancel_o     = fifo_cancel;

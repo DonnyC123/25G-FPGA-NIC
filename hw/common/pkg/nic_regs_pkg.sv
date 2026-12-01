@@ -1,5 +1,6 @@
 package nic_regs_pkg;
   import rss_pkg::*;
+  import mac_filter_pkg::MC_HASH_SIZE;
 
   localparam int NIC_PORTS              = 2;
   localparam int NIC_PORT_W             = $clog2(NIC_PORTS);
@@ -16,8 +17,12 @@ package nic_regs_pkg;
 
   localparam int RSS_KEY_WORDS          = RSS_KEY_W / NIC_REGS_DATA_W;
   localparam int RETA_WORDS             = RETA_SIZE * RSS_QUEUE_W / NIC_REGS_DATA_W;
-  localparam int RSS_REGS_WORDS         = 1 + RSS_KEY_WORDS + RETA_WORDS;
+  localparam int MAC_WORDS              = 2;
+  localparam int MC_HASH_WORDS          = MC_HASH_SIZE / NIC_REGS_DATA_W;
+  localparam int RX_CFG_WORDS           = 1 + RSS_KEY_WORDS + RETA_WORDS + MAC_WORDS + MC_HASH_WORDS + 1;
   localparam int RSS_CTRL_UDP_PORTS_BIT = 0;
+  localparam int FILTER_PROMISC_BIT     = 0;
+  localparam int FILTER_ALLMULTI_BIT    = 1;
   localparam int RSS_CTRL_CHAN_OFF      = 8;
   localparam int NIC_RX_CHANNELS        = RSS_MAX_QUEUES;
   localparam int NIC_TX_CHANNELS        = 4;
@@ -31,10 +36,13 @@ package nic_regs_pkg;
   localparam int REG_RSS_CTRL_OFF       = 'h010;
   localparam int REG_RSS_KEY_OFF        = REG_RSS_CTRL_OFF + NIC_REGS_WORD_BYTES;
   localparam int REG_RETA_OFF           = REG_RSS_KEY_OFF + RSS_KEY_WORDS * NIC_REGS_WORD_BYTES;
+  localparam int REG_MAC_OFF            = REG_RETA_OFF + RETA_WORDS * NIC_REGS_WORD_BYTES;
+  localparam int REG_MC_HASH_OFF        = REG_MAC_OFF + MAC_WORDS * NIC_REGS_WORD_BYTES;
+  localparam int REG_FILTER_OFF         = REG_MC_HASH_OFF + MC_HASH_WORDS * NIC_REGS_WORD_BYTES;
   localparam int REG_STATUS_OFF         = 'h080;
   localparam int REG_RX_DROPS_OFF       = REG_STATUS_OFF + NIC_REGS_WORD_BYTES;
 
-  localparam int RX_DROPS_WORDS         = 4;
+  localparam int RX_DROPS_WORDS         = 5;
   localparam int REG_RX_BUSY_OFF        = REG_RX_DROPS_OFF + RX_DROPS_WORDS * NIC_REGS_WORD_BYTES;
 
   localparam int FLOW_TUPLE_WORDS       = RSS_TUPLE_W / NIC_REGS_DATA_W;
@@ -48,20 +56,23 @@ package nic_regs_pkg;
   localparam int FLOW_CMD_VALID_BIT     = 31;
 
   typedef struct packed {
+    logic [NIC_REGS_DATA_W-1:0]                    filter;
+    logic [MC_HASH_WORDS-1:0][NIC_REGS_DATA_W-1:0] mc_hash;
+    logic [MAC_WORDS-1:0][NIC_REGS_DATA_W-1:0]     mac;
     logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0]         reta;
     logic [RSS_KEY_WORDS-1:0][NIC_REGS_DATA_W-1:0] key;
     logic [NIC_REGS_DATA_W-1:0]                    ctrl;
-  } rss_regs_t;
+  } rx_cfg_regs_t;
 
-  typedef logic [RSS_REGS_WORDS-1:0][NIC_REGS_DATA_W-1:0] rss_words_t;
+  typedef logic [RX_CFG_WORDS-1:0][NIC_REGS_DATA_W-1:0] rx_cfg_words_t;
 
   typedef logic [NIC_RX_CHANNELS-1:0] rx_chan_mask_t;
   typedef logic [NIC_TX_CHANNELS-1:0] tx_chan_mask_t;
 
   typedef union packed {
-    rss_regs_t  regs;
-    rss_words_t words;
-  } rss_cfg_t;
+    rx_cfg_regs_t  regs;
+    rx_cfg_words_t words;
+  } rx_cfg_t;
 
   typedef struct packed {
     logic sfp_tx_fault;
@@ -75,6 +86,7 @@ package nic_regs_pkg;
   } nic_status_t;
 
   typedef struct packed {
+    logic [NIC_REGS_DATA_W-1:0] filter;
     logic [NIC_REGS_DATA_W-1:0] undersize;
     logic [NIC_REGS_DATA_W-1:0] pcs;
     logic [NIC_REGS_DATA_W-1:0] crc;

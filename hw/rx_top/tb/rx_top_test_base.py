@@ -7,7 +7,7 @@ from cocotb.triggers import ReadOnly, RisingEdge
 
 from hw.common.pkg import pcs_pkg, rss_pkg
 from hw.rx_rss.tb.rss_model import DEFAULT_KEY, pack_reta
-from hw.rx_top.tb.rx_top_model import expected_delivery, normalize
+from hw.rx_top.tb.rx_top_model import MacFilter, expected_delivery, normalize
 from hw.tb_utils.axi_stream import AxiStreamMonitor, AxiStreamReadyDriver
 from hw.tb_utils.generic_model import GenericModel
 from hw.tb_utils.generic_scoreboard import Expected, check_lossy_stream
@@ -20,7 +20,13 @@ from hw.tb_utils.tb_common import initialize_tb, reset_dut
 CLK_PERIODS_PS = {"eth_clk": 2482, "axi_clk": 4000}
 LOCK_CYCLES = 64
 DRAIN_QUIET_CYCLES = 64
-COUNTERS = ("overflow_drops_o", "crc_drops_o", "pcs_drops_o", "undersize_drops_o")
+COUNTERS = (
+    "overflow_drops_o",
+    "crc_drops_o",
+    "pcs_drops_o",
+    "undersize_drops_o",
+    "filter_drops_o",
+)
 DEFAULT_RETA = [i % rss_pkg.RSS_MAX_QUEUES for i in range(rss_pkg.RETA_SIZE)]
 
 
@@ -38,12 +44,17 @@ class RxTopSequence(PcsRawSequence):
         super().__init__(driver)
         self.short_good = 0
         self.short_bad = 0
+        self.filtered = 0
+        self.mac_filter = MacFilter()
 
     async def add_frame(self, frame: bytes, sof_lane: int = 0) -> None:
-        if not undersize(frame):
+        if undersize(frame):
+            self.short_good += 1
+        elif not self.mac_filter.accepts(frame):
+            self.filtered += 1
+        else:
             await super().add_frame(frame, sof_lane)
             return
-        self.short_good += 1
         await self.add_blocks(encode(add_fcs(frame), sof_lane))
 
     async def add_bad_fcs_frame(self, frame: bytes, sof_lane: int = 0) -> None:
@@ -75,6 +86,7 @@ class RxTopTestBase(
         self.reta = list(DEFAULT_RETA)
         self.configure(self.key, self.udp_ports_en)
         self.set_reta(self.reta)
+        self.dut.filter_cfg_i.value = MacFilter().packed()
         self.locked_cycles = 0
         self.base_drops = self.drops()
         cocotb.start_soon(self._track_lock())
@@ -116,6 +128,11 @@ class RxTopTestBase(
     def set_reta(self, reta: list[int]) -> None:
         self.reta = list(reta)
         self.dut.reta_i.value = pack_reta(reta)
+
+    async def set_filter(self, mac_filter: MacFilter) -> None:
+        await self.wait_for_driver_done()
+        self.sequence.mac_filter = mac_filter
+        self.dut.filter_cfg_i.value = mac_filter.packed()
 
     def drops(self) -> dict[str, int]:
         return {name: int(getattr(self.dut, name).value) for name in COUNTERS}
@@ -170,31 +187,34 @@ class RxTopTestBase(
         got = [normalize(item) for item in self.monitor.items]
         dropped = check_lossy_stream(sent, got, bytes.hex)
         now = self.drops()
-        overflow, crc, pcs, short = (
+        overflow, crc, pcs, short, filtered = (
             now[name] - self.base_drops[name] for name in COUNTERS
         )
         cocotb.log.info(
-            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d, undersize %d",
+            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d, undersize %d, filter %d",
             len(got),
             len(sent),
             overflow,
             crc,
             pcs,
             short,
+            filtered,
         )
         if not self.exact_drops:
             return
         seq = self.sequence
         if overflow != dropped:
             raise AssertionError(f"{dropped} frames lost but {overflow} overflow drops")
-        bad = seq.bad_fcs + seq.corrupted + seq.short_good
+        bad = seq.bad_fcs + seq.corrupted + seq.short_good + seq.filtered
         if (
-            crc + pcs + short != bad
+            crc + pcs + short + filtered != bad
             or crc < seq.bad_fcs - seq.short_bad
             or short < seq.short_good + seq.short_bad
+            or filtered < seq.filtered
         ):
             raise AssertionError(
                 f"sent {seq.bad_fcs} bad-FCS ({seq.short_bad} undersize), "
-                f"{seq.corrupted} corrupted and {seq.short_good} undersize frames, "
-                f"counted {crc} crc, {pcs} pcs and {short} undersize drops"
+                f"{seq.corrupted} corrupted, {seq.short_good} undersize and "
+                f"{seq.filtered} filtered frames, counted {crc} crc, {pcs} pcs, "
+                f"{short} undersize and {filtered} filter drops"
             )

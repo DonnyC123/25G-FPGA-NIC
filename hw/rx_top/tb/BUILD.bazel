@@ -7,6 +7,7 @@ verilog_library(
     srcs = ["rx_top_wrapper.sv"],
     visibility = ["//tools:__pkg__"],
     deps = [
+        "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:parser_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/rtl_utils/if:axi_stream_if",
@@ -21,6 +22,7 @@ py_library(
         "rx_top_test_base.py",
     ],
     deps = [
+        "//hw/common/pkg:mac_filter_pkg_py",
         "//hw/common/pkg:parser_pkg_py",
         "//hw/common/pkg:pcs_pkg_py",
         "//hw/common/pkg:rss_pkg_py",
