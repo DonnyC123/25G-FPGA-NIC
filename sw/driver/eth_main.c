@@ -137,6 +137,7 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	net_dev->hw_features |= NETIF_F_RXCSUM | NETIF_F_RXHASH;
 	net_dev->features |= NETIF_F_RXCSUM | NETIF_F_RXHASH;
 	net_dev->hw_features |= NETIF_F_NTUPLE;
+	net_dev->features |= NETIF_F_NTUPLE;
 
 	eth_hw_addr_set(net_dev, mac_addr);
 
