@@ -94,11 +94,12 @@ static const struct pci_device_id pci_ids[] = {
 
 MODULE_DEVICE_TABLE(pci, pci_ids);
 
-static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int port, int num_rx_queues) {
+static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int port, int num_queues) {
 	const unsigned char mac_addr[ETH_ALEN] = {0x00, 0x0A, 0x35, 0x01, 0x02, 0x03 + port};
 
-	// Room for every C2H channel so ethtool -L can grow the port later
-	struct net_device* net_dev = alloc_etherdev_mqs(sizeof(struct net_device_priv), 1, ETH_MAX_RX_QUEUES);
+	// Room for every channel so ethtool -L can grow the port later
+	struct net_device* net_dev =
+		alloc_etherdev_mqs(sizeof(struct net_device_priv), ETH_MAX_TX_QUEUES, ETH_MAX_RX_QUEUES);
 	if (!net_dev)
 		return -ENOMEM;
 
@@ -112,7 +113,10 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	xndev->regs = epdev->xdev->bar[epdev->xdev->user_bar_idx] + port * NIC_REGS_PORT_STRIDE;
 	for (int q = 0; q < ETH_MAX_RX_QUEUES; q++)
 		u64_stats_init(&xndev->rx_stats[q].syncp);
+	for (int q = 0; q < ETH_MAX_TX_QUEUES; q++)
+		u64_stats_init(&xndev->tx_stats[q].syncp);
 	eth_rss_init(xndev);
+	eth_tx_chans_write(xndev, false);
 	eth_flow_init(xndev);
 	INIT_WORK(&xndev->reset_task, eth_reset_task);
 	// Held in reset while down, so the first open starts from a clean datapath
@@ -139,35 +143,32 @@ static int eth_port_probe(struct eth_pci_dev* epdev, struct pci_dev* pdev, int p
 	SET_NETDEV_DEV(net_dev, &pdev->dev);
 	net_dev->dev.parent = &pdev->dev;
 
-	int rv = eth_set_rx_queues(xndev, num_rx_queues);
+	int rv = eth_set_rx_queues(xndev, num_queues);
 	if (rv) {
-		pr_err("Failed to init rx_ring: %d\n", rv);
-		goto err_rx_ring_init;
+		pr_err("Failed to init rx rings: %d\n", rv);
+		goto err_rings;
 	}
 
-	rv = tx_ring_init(xndev);
+	rv = eth_set_tx_queues(xndev, num_queues);
 	if (rv) {
-		pr_err("Failed to init tx_ring: %d\n", rv);
-		goto err_tx_ring_init;
+		pr_err("Failed to init tx rings: %d\n", rv);
+		goto err_rings;
 	}
 
 	rv = register_netdev(net_dev);
 	if (rv) {
 		pr_err("Failed to register net_dev: %d\n", rv);
-		goto err_register_netdev;
+		goto err_rings;
 	}
 
 	epdev->net_devs[port] = net_dev;
 
-	pr_info("Registered network device %s on port %d with %d rx queues\n", net_dev->name, port,
-		xndev->num_rx_queues);
+	pr_info("Registered network device %s on port %d with %d queue pairs\n", net_dev->name, port, num_queues);
 
 	return 0;
 
-err_register_netdev:
-	tx_ring_free(xndev);
-err_tx_ring_init:
-err_rx_ring_init:
+err_rings:
+	eth_set_tx_queues(xndev, 0);
 	eth_set_rx_queues(xndev, 0);
 	free_netdev(net_dev);
 	return rv;
@@ -179,7 +180,7 @@ static void eth_port_remove(struct net_device* net_dev) {
 	unregister_netdev(net_dev);
 	cancel_work_sync(&xndev->reset_task);
 
-	tx_ring_free(xndev);
+	eth_set_tx_queues(xndev, 0);
 	eth_set_rx_queues(xndev, 0);
 
 	free_netdev(net_dev);
@@ -272,12 +273,14 @@ static int probe_one(struct pci_dev* pdev, const struct pci_device_id* id) {
 	pr_info("%s xdma%d, pdev 0x%p, xdev 0x%p, usr %d, ch %d,%d, ports %d.\n", dev_name(&pdev->dev), xdev->idx,
 		pdev, xdev, user_max, h2c_channel_max, c2h_channel_max, epdev->num_ports);
 
-	// Even split at load; ethtool -L moves channels between ports through the pool
-	int num_chans = min(c2h_channel_max, ETH_MAX_RX_QUEUES);
-	epdev->free_rx_chans = GENMASK(num_chans - 1, 0);
+	// Even split at load; ethtool -L moves channels between ports through the pools
+	int num_rx_chans = min(c2h_channel_max, ETH_MAX_RX_QUEUES);
+	int num_tx_chans = min(h2c_channel_max, ETH_MAX_TX_QUEUES);
+	epdev->free_rx_chans = GENMASK(num_rx_chans - 1, 0);
+	epdev->free_tx_chans = GENMASK(num_tx_chans - 1, 0);
 
 	for (int port = 0; port < epdev->num_ports; port++) {
-		rv = eth_port_probe(epdev, pdev, port, num_chans / epdev->num_ports);
+		rv = eth_port_probe(epdev, pdev, port, min(num_rx_chans, num_tx_chans) / epdev->num_ports);
 		if (rv) {
 			pr_err("Failed to probe port %d: %d\n", port, rv);
 			goto err_ports;

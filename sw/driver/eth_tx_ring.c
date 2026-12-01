@@ -102,8 +102,6 @@ int stop_tx_sgdma(struct xdma_tx_ring* tx_ring) {
 
 	struct engine_regs* regs = engine->regs;
 
-	netif_stop_queue(tx_ring->net_dev);
-
 	write_register(XDMA_CTRL_IE_DESC_COMPLETED, &regs->interrupt_enable_mask_w1c,
 		       (unsigned long)&regs->interrupt_enable_mask_w1c - (unsigned long)regs);
 
@@ -124,8 +122,8 @@ int stop_tx_sgdma(struct xdma_tx_ring* tx_ring) {
 	return 0;
 }
 
-int tx_ring_init(struct net_device_priv* xndev) {
-	struct xdma_engine* h2c_engine = &xndev->xdev->engine_h2c[xndev->port];
+int tx_ring_init(struct net_device_priv* xndev, u16 queue) {
+	struct xdma_engine* h2c_engine = &xndev->xdev->engine_h2c[xndev->tx_chans[queue]];
 	struct xdma_dev* xdev = xndev->xdev;
 	size_t hw_desc_ring_size;
 	size_t hw_wb_compl_size;
@@ -138,8 +136,9 @@ int tx_ring_init(struct net_device_priv* xndev) {
 		return -ENOMEM;
 	}
 
-	xndev->tx_ring = tx_ring;
 	tx_ring->h2c_engine = h2c_engine;
+	tx_ring->queue = queue;
+	tx_ring->stats = &xndev->tx_stats[queue];
 
 	tx_ring->dev = &xdev->pdev->dev;
 	tx_ring->net_dev = xndev->net_dev;
@@ -178,6 +177,8 @@ int tx_ring_init(struct net_device_priv* xndev) {
 	}
 
 	netif_napi_add(tx_ring->net_dev, &tx_ring->napi, tx_napi_poll);
+
+	xndev->tx_rings[queue] = tx_ring;
 	return 0;
 
 err_meta:
@@ -188,12 +189,10 @@ err_wb_compl:
 	dma_free_coherent(tx_ring->dev, hw_desc_ring_size, tx_ring->hw_desc_ring_virt, tx_ring->hw_desc_ring_phys);
 err_hw_desc_ring:
 	kfree(tx_ring);
-	xndev->tx_ring = NULL;
 	return -ENOMEM;
 }
 
-void tx_ring_free(struct net_device_priv* xndev) {
-	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
+void tx_ring_free(struct xdma_tx_ring* tx_ring) {
 	if (!tx_ring)
 		return;
 
@@ -211,15 +210,10 @@ void tx_ring_free(struct net_device_priv* xndev) {
 	dma_free_coherent(tx_ring->dev, hw_wb_compl_size, tx_ring->hw_wb_compl_virt, tx_ring->hw_wb_compl_phys);
 
 	kfree(tx_ring);
-	xndev->tx_ring = NULL;
 }
 
 static irqreturn_t tx_irq_handler(int irq, void* dev_id) {
-	struct net_device_priv* xndev = dev_id;
-
-	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
-	if (unlikely(!tx_ring))
-		return IRQ_NONE;
+	struct xdma_tx_ring* tx_ring = dev_id;
 
 	struct xdma_engine* engine = tx_ring->h2c_engine;
 	if (unlikely(!engine))
@@ -239,13 +233,7 @@ static irqreturn_t tx_irq_handler(int irq, void* dev_id) {
 	return IRQ_HANDLED;
 }
 
-int configure_tx(struct net_device_priv* xndev) {
-	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
-	if (!tx_ring) {
-		pr_info("xndev 0x%p no valid tx_ring.\n", xndev);
-		return -EINVAL;
-	}
-
+int configure_tx(struct xdma_tx_ring* tx_ring) {
 	struct xdma_engine* h2c_engine = tx_ring->h2c_engine;
 	if (!h2c_engine) {
 		pr_info("tx_ring 0x%p no valid h2c_engine.\n", tx_ring);
@@ -258,7 +246,8 @@ int configure_tx(struct net_device_priv* xndev) {
 
 	napi_enable(&tx_ring->napi);
 
-	rv = request_irq(h2c_engine->msix_irq_line, tx_irq_handler, 0, xndev->net_dev->name, xndev);
+	snprintf(tx_ring->irq_name, sizeof(tx_ring->irq_name), "%s-tx-%u", tx_ring->net_dev->name, tx_ring->queue);
+	rv = request_irq(h2c_engine->msix_irq_line, tx_irq_handler, 0, tx_ring->irq_name, tx_ring);
 	if (rv) {
 		pr_info("failed to request irq.\n");
 		goto err_request_irq;
@@ -270,7 +259,7 @@ int configure_tx(struct net_device_priv* xndev) {
 	return 0;
 
 err_start_sgdma:
-	free_irq(h2c_engine->msix_irq_line, xndev);
+	free_irq(h2c_engine->msix_irq_line, tx_ring);
 err_request_irq:
 	napi_disable(&tx_ring->napi);
 err_wr_desc_regs:

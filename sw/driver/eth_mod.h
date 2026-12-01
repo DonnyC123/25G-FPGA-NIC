@@ -42,6 +42,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 
 #define ETH_MAX_PORTS	   2
 #define ETH_MAX_RX_QUEUES  4
+#define ETH_MAX_TX_QUEUES  4
 #define ETH_MAX_MTU_HW	   9000
 #define WATCHDOG_PERIOD	   (5 * HZ)
 #define RX_BUFFER_LEN	   2048
@@ -63,6 +64,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_RESET	     0x004
 #define NIC_RESET_TX	     BIT(0)
 #define NIC_RESET_RX	     BIT(1)
+#define NIC_REG_TX_CHAN	     0x008
 #define NIC_REG_RSS_CTRL     0x010
 #define NIC_REG_RSS_KEY	     0x014
 #define NIC_REG_RETA	     0x03C
@@ -155,6 +157,14 @@ struct eth_rx_stats {
 	struct u64_stats_sync syncp;
 };
 
+// One per TX queue; each is written only under its own queue's xmit lock
+struct eth_tx_stats {
+	u64 packets;
+	u64 bytes;
+	u64 dropped;
+	struct u64_stats_sync syncp;
+};
+
 struct xdma_rx_ring {
 	struct napi_struct napi;
 
@@ -237,6 +247,13 @@ struct xdma_tx_ring {
 
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* h2c_engine;
+
+	// TX queue index within the netdev
+	u16 queue;
+	char irq_name[IFNAMSIZ + 8];
+
+	// Lives in the netdev so it outlives the ring across ethtool -L
+	struct eth_tx_stats* stats;
 };
 
 struct eth_pci_dev;
@@ -261,15 +278,20 @@ struct net_device_priv {
 	struct eth_pci_dev* epdev;
 
 	struct xdma_rx_ring* rx_rings[ETH_MAX_RX_QUEUES];
-	struct xdma_tx_ring* tx_ring;
+	struct xdma_tx_ring* tx_rings[ETH_MAX_TX_QUEUES];
 
-	// SFP port, also the XDMA H2C channel this netdev uses.
+	// SFP port
 	int port;
 
 	// RX queue q uses C2H channel rx_chans[q]
 	u8 rx_chans[ETH_MAX_RX_QUEUES];
 	int num_rx_queues;
 	struct eth_rx_stats rx_stats[ETH_MAX_RX_QUEUES];
+
+	// TX queue q uses H2C channel tx_chans[q] and pairs with RX queue q
+	u8 tx_chans[ETH_MAX_TX_QUEUES];
+	int num_tx_queues;
+	struct eth_tx_stats tx_stats[ETH_MAX_TX_QUEUES];
 
 	// RETA entries are RX queue indices; the hw copy holds their C2H channels
 	u32 reta[NIC_RETA_SIZE];
@@ -296,6 +318,7 @@ struct eth_pci_dev {
 
 	// C2H channels no port owns; changed under rtnl_lock after probe
 	unsigned long free_rx_chans;
+	unsigned long free_tx_chans;
 };
 
 // eth_netdev.c — NAPI poll callbacks (needed by ring files for netif_napi_add)
@@ -312,11 +335,11 @@ int configure_rx(struct xdma_rx_ring* rx_ring);
 void rx_ring_down(struct xdma_rx_ring* rx_ring);
 
 // eth_tx_ring.c
-int tx_ring_init(struct net_device_priv* xndev);
-void tx_ring_free(struct net_device_priv* xndev);
+int tx_ring_init(struct net_device_priv* xndev, u16 queue);
+void tx_ring_free(struct xdma_tx_ring* tx_ring);
 int stop_tx_sgdma(struct xdma_tx_ring* tx_ring);
 void tx_xdma_desc_set(struct xdma_desc* hw_desc_ring_virt, dma_addr_t dma, int len, bool eop);
-int configure_tx(struct net_device_priv* xndev);
+int configure_tx(struct xdma_tx_ring* tx_ring);
 
 // eth_netdev.c
 extern const struct net_device_ops netdev_ops;
@@ -329,7 +352,9 @@ void eth_reset_task(struct work_struct* work);
 extern const struct ethtool_ops eth_ethtool_ops;
 void eth_rss_init(struct net_device_priv* xndev);
 void eth_rx_chans_write(struct net_device_priv* xndev, bool enable);
+void eth_tx_chans_write(struct net_device_priv* xndev, bool enable);
 int eth_set_rx_queues(struct net_device_priv* xndev, int count);
+int eth_set_tx_queues(struct net_device_priv* xndev, int count);
 
 // eth_flow.c
 u8 eth_flow_idx(const struct eth_flow* flow);

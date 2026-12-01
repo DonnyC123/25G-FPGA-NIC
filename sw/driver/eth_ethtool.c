@@ -17,6 +17,15 @@ void eth_rx_chans_write(struct net_device_priv* xndev, bool enable) {
 	iowrite32(ctrl | chan_mask << RSS_CTRL_CHAN_SHIFT, xndev->regs + NIC_REG_RSS_CTRL);
 }
 
+// The port's arbiter takes frames only from the H2C channels in this mask
+void eth_tx_chans_write(struct net_device_priv* xndev, bool enable) {
+	u32 chan_mask = 0;
+
+	for (int q = 0; enable && q < xndev->num_tx_queues; q++)
+		chan_mask |= BIT(xndev->tx_chans[q]);
+	iowrite32(chan_mask, xndev->regs + NIC_REG_TX_CHAN);
+}
+
 // The hw sends each frame to the C2H channel its RETA entry names, if this port owns it
 static void eth_rss_write(struct net_device_priv* xndev) {
 	if (!xndev->num_rx_queues)
@@ -89,27 +98,64 @@ int eth_set_rx_queues(struct net_device_priv* xndev, int count) {
 	return rv;
 }
 
-static void eth_get_channels(struct net_device* net_dev, struct ethtool_channels* ch) {
-	struct net_device_priv* xndev = netdev_priv(net_dev);
+// The port's H2C channel mask is clear while it is down, so a channel is released at once
+int eth_set_tx_queues(struct net_device_priv* xndev, int count) {
+	struct eth_pci_dev* epdev = xndev->epdev;
+	int rv = 0;
 
-	ch->max_rx = xndev->num_rx_queues + hweight_long(xndev->epdev->free_rx_chans);
-	ch->max_tx = 1;
-	ch->rx_count = xndev->num_rx_queues;
-	ch->tx_count = 1;
+	while (xndev->num_tx_queues > count) {
+		int q = --xndev->num_tx_queues;
+
+		tx_ring_free(xndev->tx_rings[q]);
+		xndev->tx_rings[q] = NULL;
+		epdev->free_tx_chans |= BIT(xndev->tx_chans[q]);
+	}
+
+	while (xndev->num_tx_queues < count && epdev->free_tx_chans) {
+		int q = xndev->num_tx_queues;
+
+		xndev->tx_chans[q] = __ffs(epdev->free_tx_chans);
+		rv = tx_ring_init(xndev, q);
+		if (rv)
+			break;
+		epdev->free_tx_chans &= ~BIT(xndev->tx_chans[q]);
+		xndev->num_tx_queues++;
+	}
+	if (!rv && xndev->num_tx_queues < count)
+		rv = -ENOSPC;
+
+	if (xndev->num_tx_queues) {
+		int set_rv = netif_set_real_num_tx_queues(xndev->net_dev, xndev->num_tx_queues);
+		if (!rv)
+			rv = set_rv;
+	}
+	return rv;
 }
 
-// RX buffers and IRQs belong to the rings, so a running interface is reopened
+// Queue q pairs RX ring q with TX ring q, so both pools must have a free channel
+static void eth_get_channels(struct net_device* net_dev, struct ethtool_channels* ch) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+	struct eth_pci_dev* epdev = xndev->epdev;
+
+	u32 free = min(hweight_long(epdev->free_rx_chans), hweight_long(epdev->free_tx_chans));
+	ch->max_combined = xndev->num_rx_queues + free;
+	ch->combined_count = xndev->num_rx_queues;
+}
+
+// Buffers and IRQs belong to the rings, so a running interface is reopened
 static int eth_set_channels(struct net_device* net_dev, struct ethtool_channels* ch) {
 	struct net_device_priv* xndev = netdev_priv(net_dev);
 	bool running = netif_running(net_dev);
 
-	if (ch->rx_count == xndev->num_rx_queues)
+	if (ch->combined_count == xndev->num_rx_queues && ch->combined_count == xndev->num_tx_queues)
 		return 0;
 
 	if (running)
 		eth_close(net_dev);
 
-	int rv = eth_set_rx_queues(xndev, ch->rx_count);
+	int rv = eth_set_rx_queues(xndev, ch->combined_count);
+	if (!rv)
+		rv = eth_set_tx_queues(xndev, ch->combined_count);
 	if (running) {
 		int open_rv = eth_open(net_dev);
 		if (!rv)

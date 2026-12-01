@@ -318,10 +318,12 @@ int tx_napi_poll(struct napi_struct* napi, int weight) {
 	packets_processed = tx_clean_skb(tx_ring, weight);
 
 	if (packets_processed && tx_free_slots(tx_ring) >= TX_DESC_NEEDED) {
+		struct netdev_queue* txq = netdev_get_tx_queue(tx_ring->net_dev, tx_ring->queue);
+
 		// Pairs with the barrier in tx_maybe_stop: publish driver_ci before checking the stop
 		smp_mb();
-		if (netif_queue_stopped(tx_ring->net_dev))
-			netif_wake_queue(tx_ring->net_dev);
+		if (netif_tx_queue_stopped(txq))
+			netif_tx_wake_queue(txq);
 	}
 
 	if (packets_processed < weight && napi_complete_done(napi, packets_processed)) {
@@ -352,11 +354,11 @@ static void tx_kick(struct xdma_tx_ring* tx_ring) {
 	tx_ring->pending_desc = 0;
 }
 
-static int tx_maybe_stop(struct xdma_tx_ring* tx_ring, u32 needed) {
+static int tx_maybe_stop(struct xdma_tx_ring* tx_ring, struct netdev_queue* txq, u32 needed) {
 	if (likely(tx_free_slots(tx_ring) >= needed))
 		return 0;
 
-	netif_stop_queue(tx_ring->net_dev);
+	netif_tx_stop_queue(txq);
 
 	// Pairs with the barrier in tx_napi_poll: re-read driver_ci after stopping
 	smp_mb();
@@ -364,25 +366,31 @@ static int tx_maybe_stop(struct xdma_tx_ring* tx_ring, u32 needed) {
 	if (likely(tx_free_slots(tx_ring) < needed))
 		return -EBUSY;
 
-	netif_start_queue(tx_ring->net_dev);
+	netif_tx_start_queue(txq);
 	return 0;
 }
 
+static void tx_count_drop(struct xdma_tx_ring* tx_ring) {
+	u64_stats_update_begin(&tx_ring->stats->syncp);
+	tx_ring->stats->dropped++;
+	u64_stats_update_end(&tx_ring->stats->syncp);
+}
+
 static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_dev) {
+	struct netdev_queue* txq = netdev_get_tx_queue(net_dev, skb_get_queue_mapping(skb));
 	struct net_device_priv* xndev = netdev_priv(net_dev);
-	struct net_device_stats* stats = &net_dev->stats;
-	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
 	int nr_desc;
 	int len;
 
+	struct xdma_tx_ring* tx_ring = xndev->tx_rings[skb_get_queue_mapping(skb)];
 	if (skb->len < ETH_ZLEN) {
 		if (skb_padto(skb, ETH_ZLEN)) {
-			stats->tx_dropped++;
+			tx_count_drop(tx_ring);
 			return NETDEV_TX_OK;
 		}
 	}
 
-	if (unlikely(tx_maybe_stop(tx_ring, skb_shinfo(skb)->nr_frags + 2))) {
+	if (unlikely(tx_maybe_stop(tx_ring, txq, skb_shinfo(skb)->nr_frags + 2))) {
 		tx_kick(tx_ring);
 		return NETDEV_TX_BUSY;
 	}
@@ -394,36 +402,39 @@ static netdev_tx_t eth_xmit_frame(struct sk_buff* skb, struct net_device* net_de
 	nr_desc = tx_map_skb(tx_ring, skb);
 	if (unlikely(nr_desc < 0)) {
 		tx_kick(tx_ring);
-		stats->tx_dropped++;
+		tx_count_drop(tx_ring);
 		dev_kfree_skb_any(skb);
 		return NETDEV_TX_OK;
 	}
 
 	WRITE_ONCE(tx_ring->driver_pi, (tx_ring->driver_pi + nr_desc) & TX_RING_MASK);
 	tx_ring->pending_desc += nr_desc;
-	tx_maybe_stop(tx_ring, TX_DESC_NEEDED);
+	tx_maybe_stop(tx_ring, txq, TX_DESC_NEEDED);
 
-	if (!netdev_xmit_more() || netif_queue_stopped(net_dev))
+	if (!netdev_xmit_more() || netif_tx_queue_stopped(txq))
 		tx_kick(tx_ring);
 
-	netif_trans_update(net_dev);
-	stats->tx_packets += segs;
-	stats->tx_bytes += len;
+	u64_stats_update_begin(&tx_ring->stats->syncp);
+	tx_ring->stats->packets += segs;
+	tx_ring->stats->bytes += len;
+	u64_stats_update_end(&tx_ring->stats->syncp);
 
 	return NETDEV_TX_OK;
 }
 
-// Spread by C2H channel, which is unique across ports; TX shares rx-0's CPU
+// Queue pair q runs on one CPU picked by its C2H channel, which is unique across ports
 static void eth_irq_spread(struct net_device_priv* xndev) {
 	int node = dev_to_node(&xndev->pdev->dev);
 
 	for (int q = 0; q < xndev->num_rx_queues; q++) {
-		int cpu = cpumask_local_spread(xndev->rx_chans[q], node);
+		const struct cpumask* mask = cpumask_of(cpumask_local_spread(xndev->rx_chans[q], node));
 
-		irq_set_affinity_and_hint(xndev->rx_rings[q]->c2h_engine->msix_irq_line, cpumask_of(cpu));
+		irq_set_affinity_and_hint(xndev->rx_rings[q]->c2h_engine->msix_irq_line, mask);
+		if (q >= xndev->num_tx_queues)
+			continue;
+		irq_set_affinity_and_hint(xndev->tx_rings[q]->h2c_engine->msix_irq_line, mask);
+		netif_set_xps_queue(xndev->net_dev, mask, q);
 	}
-	irq_set_affinity_and_hint(xndev->tx_ring->h2c_engine->msix_irq_line,
-				  cpumask_of(cpumask_local_spread(xndev->rx_chans[0], node)));
 }
 
 // Resets the port's TX and RX datapath; the rss, flow table and drop counters are kept
@@ -432,22 +443,56 @@ void eth_datapath_reset(struct net_device_priv* xndev, bool assert) {
 	ioread32(xndev->regs + NIC_REG_RESET);
 }
 
-static int eth_up(struct net_device_priv* xndev) {
-	int rv;
-	int q;
+// Stopping the H2C engine mid-frame leaves it busy, so let the granted descriptors finish first
+static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
+	u32 posted = ((tx_ring->driver_pi - tx_ring->driver_ci) & TX_RING_MASK) - tx_ring->pending_desc;
 
-	for (q = 0; q < xndev->num_rx_queues; q++) {
-		rv = configure_rx(xndev->rx_rings[q]);
+	for (int timeout = SGDMA_TIMEOUT; timeout && tx_new_completions(tx_ring) != posted; timeout--)
+		mdelay(1);
+}
+
+static void tx_ring_down(struct xdma_tx_ring* tx_ring) {
+	napi_disable(&tx_ring->napi);
+	tx_ring_drain(tx_ring);
+	stop_tx_sgdma(tx_ring);
+	irq_update_affinity_hint(tx_ring->h2c_engine->msix_irq_line, NULL);
+	free_irq(tx_ring->h2c_engine->msix_irq_line, tx_ring);
+
+	for (u32 ci = tx_ring->driver_ci; ci != tx_ring->driver_pi; ci = (ci + 1) & TX_RING_MASK) {
+		struct xdma_tx_buffer_info* bi = &tx_ring->sw_ring[ci];
+		struct sk_buff* skb = bi->skb;
+
+		tx_unmap_desc(tx_ring, bi);
+		if (skb)
+			dev_kfree_skb_any(skb);
+	}
+	memset(tx_ring->hw_desc_ring_virt, 0, sizeof(*tx_ring->hw_desc_ring_virt) * TX_RING_SIZE);
+	memset(tx_ring->sw_ring, 0, sizeof(*tx_ring->sw_ring) * TX_RING_SIZE);
+	tx_ring->driver_pi = 0;
+	tx_ring->driver_ci = 0;
+	tx_ring->last_hw_completed = 0;
+	tx_ring->pending_desc = 0;
+}
+
+static int eth_up(struct net_device_priv* xndev) {
+	int rx = 0;
+	int tx = 0;
+	int rv;
+
+	for (; rx < xndev->num_rx_queues; rx++) {
+		rv = configure_rx(xndev->rx_rings[rx]);
 		if (rv) {
-			pr_err("Failed to configure rx ring %d", q);
-			goto err_rx;
+			pr_err("Failed to configure rx ring %d", rx);
+			goto err;
 		}
 	}
 
-	rv = configure_tx(xndev);
-	if (rv) {
-		pr_err("Failed to configure tx ring");
-		goto err_rx;
+	for (; tx < xndev->num_tx_queues; tx++) {
+		rv = configure_tx(xndev->tx_rings[tx]);
+		if (rv) {
+			pr_err("Failed to configure tx ring %d", tx);
+			goto err;
+		}
 	}
 
 	if (eth_rx_rmap_init(xndev))
@@ -457,14 +502,17 @@ static int eth_up(struct net_device_priv* xndev) {
 	eth_flow_restore(xndev);
 
 	// H2C has no data yet, so TX leaves reset on a frame boundary
+	eth_tx_chans_write(xndev, true);
 	eth_datapath_reset(xndev, false);
 	eth_rx_chans_write(xndev, true);
-	netif_start_queue(xndev->net_dev);
+	netif_tx_start_all_queues(xndev->net_dev);
 	return 0;
 
-err_rx:
-	while (q--)
-		rx_ring_down(xndev->rx_rings[q]);
+err:
+	while (tx--)
+		tx_ring_down(xndev->tx_rings[tx]);
+	while (rx--)
+		rx_ring_down(xndev->rx_rings[rx]);
 	return rv;
 }
 
@@ -511,14 +559,6 @@ int eth_open(struct net_device* net_dev) {
 	return 0;
 }
 
-// Stopping the H2C engine mid-frame leaves it busy, so let the granted descriptors finish first
-static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
-	u32 posted = ((tx_ring->driver_pi - tx_ring->driver_ci) & TX_RING_MASK) - tx_ring->pending_desc;
-
-	for (int timeout = SGDMA_TIMEOUT; timeout && tx_new_completions(tx_ring) != posted; timeout--)
-		mdelay(1);
-}
-
 // A clear mask stalls the next frame at the xbar, so wait out the one in flight before stopping C2H
 static void eth_rx_quiesce(struct net_device_priv* xndev) {
 	u32 busy;
@@ -541,33 +581,10 @@ int eth_close(struct net_device* net_dev) {
 	// TX in reset sinks H2C data, so even a wedged TX drains
 	eth_datapath_reset(xndev, true);
 
-	struct xdma_tx_ring* tx_ring = xndev->tx_ring;
-
-	if (tx_ring && tx_ring->h2c_engine) {
-		napi_disable(&tx_ring->napi);
-		tx_ring_drain(tx_ring);
-		stop_tx_sgdma(tx_ring);
-		irq_update_affinity_hint(tx_ring->h2c_engine->msix_irq_line, NULL);
-		free_irq(tx_ring->h2c_engine->msix_irq_line, xndev);
-
-		u32 ci = tx_ring->driver_ci;
-		u32 pi = tx_ring->driver_pi;
-		while (ci != pi) {
-			struct xdma_tx_buffer_info* bi = &tx_ring->sw_ring[ci];
-			struct sk_buff* skb = bi->skb;
-
-			tx_unmap_desc(tx_ring, bi);
-			if (skb)
-				dev_kfree_skb_any(skb);
-			ci = (ci + 1) & TX_RING_MASK;
-		}
-		memset(tx_ring->hw_desc_ring_virt, 0, sizeof(*tx_ring->hw_desc_ring_virt) * TX_RING_SIZE);
-		memset(tx_ring->sw_ring, 0, sizeof(*tx_ring->sw_ring) * TX_RING_SIZE);
-		tx_ring->driver_pi = 0;
-		tx_ring->driver_ci = 0;
-		tx_ring->last_hw_completed = 0;
-		tx_ring->pending_desc = 0;
-	}
+	for (int q = 0; q < xndev->num_tx_queues; q++)
+		tx_ring_down(xndev->tx_rings[q]);
+	// The xbar gives a channel claimed by both ports to the lower one, so release ours
+	eth_tx_chans_write(xndev, false);
 
 	eth_rx_rmap_free(xndev);
 	eth_flow_flush(xndev, false);
@@ -624,6 +641,25 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 		stats->rx_errors += errors;
 		stats->rx_length_errors += errors;
 		stats->rx_dropped += dropped;
+	}
+
+	for (int q = 0; q < ETH_MAX_TX_QUEUES; q++) {
+		const struct eth_tx_stats* ts = &xndev->tx_stats[q];
+		unsigned int start;
+		u64 dropped;
+		u64 packets;
+		u64 bytes;
+
+		do {
+			start = u64_stats_fetch_begin(&ts->syncp);
+			packets = ts->packets;
+			bytes = ts->bytes;
+			dropped = ts->dropped;
+		} while (u64_stats_fetch_retry(&ts->syncp, start));
+
+		stats->tx_packets += packets;
+		stats->tx_bytes += bytes;
+		stats->tx_dropped += dropped;
 	}
 
 	stats->rx_missed_errors = ioread32(xndev->regs + NIC_REG_RX_OVERFLOW);
