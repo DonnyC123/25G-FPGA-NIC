@@ -144,7 +144,7 @@ def demo_tso(ctx: Ctx) -> None:
         m_busy(a.tx_cpu, f"Sender core CPU{a.tx_cpu} busy"),
         Metric(
             "eff",
-            "Gb/s per fully busy sender core",
+            f"Gb/s ÷ CPU{a.tx_cpu} utilization",
             lambda r: r.wire_gbps_rx(1) / max(r.cpu_busy(a.tx_cpu) / 100, 0.05),
             color=YELLOW,
             fmt=gbps,
@@ -205,7 +205,7 @@ def demo_tso(ctx: Ctx) -> None:
     ctx.headlines.insert(
         0,
         f"TSO: {off['wire']:.1f} → {on['wire']:.1f} Gb/s while sender CPU{a.tx_cpu} went {off[f'cpu{a.tx_cpu}']:.0f}% → "
-        f"{on[f'cpu{a.tx_cpu}']:.0f}% ({off['eff']:.1f} → {on['eff']:.1f} Gb/s per core)",
+        f"{on[f'cpu{a.tx_cpu}']:.0f}% ({off['eff']:.1f} → {on['eff']:.1f} Gb/s ÷ utilization)",
     )
 
 
@@ -863,7 +863,7 @@ DEMOS = [
     Demo("linerate", "25G line rate + jumbo frames", "TCP at 99%+ of 25 Gb/s at MTU 1500 and 9000",
          "live wire-rate gauge vs 25G, frames/s, CPU per core", demo_linerate),
     Demo("tso", "Hardware TSO", "64 KB sends cut into MSS segments by tx_tso",
-         "TSO off vs on: throughput, sender CPU, Gb/s per core + tcpdump 64 KB vs 1448 B", demo_tso),
+         "TSO off vs on: throughput, sender CPU, Gb/s ÷ sender utilization + tcpdump 64 KB vs 1448 B", demo_tso),
     Demo("csum", "TX/RX checksum offload", "NIC inserts TX checksums, hands RX CHECKSUM_COMPLETE",
          "4-phase ladder: sender / receiver CPU with each offload off vs on", demo_csum),
     Demo("rss", "RSS + live RETA", "Toeplitz hash spreads TCP flows; ethtool -X moves them live",

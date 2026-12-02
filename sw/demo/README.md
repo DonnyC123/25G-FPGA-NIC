@@ -25,7 +25,7 @@ promisc, multicast groups).
 | # | Demo | Feature | What the audience sees |
 |---|------|---------|------------------------|
 | 1 | `linerate` | 25 Gb/s line rate, jumbo frames | Wire-rate gauge against 25G (frames + FCS + preamble + IFG), % of line, frames/s, retransmits, CPU per core. MTU 1500 then 9000. |
-| 2 | `tso` | Hardware TSO (`tx_tso`) | TSO off vs on: throughput, sender-core CPU, Gb/s per core. Then a tcpdump proof: the host hands the NIC ~64 KB frames and the wire carries 1448 B segments. |
+| 2 | `tso` | Hardware TSO (`tx_tso`) | TSO off vs on: throughput, sender-core CPU, Gb/s ÷ sender utilization. Then a tcpdump proof: the host hands the NIC ~64 KB frames and the wire carries 1448 B segments. |
 | 3 | `csum` | TX checksum insert, RX `CHECKSUM_COMPLETE` | Four phases: TX csum off/on (sender CPU), RX csum off/on (receiver CPU). |
 | 4 | `rss` | Toeplitz RSS + RETA | 12 TCP flows grouped by the RX queue they land on, a coloured 64-cell RETA strip, and per-queue interrupt rates. `ethtool -X` rewrites the RETA live: all flows jump to rx-0, then go back to exactly the same queues. |
 | 5 | `ntuple` | Exact-match flow rules | One flow (★1) moves to a chosen queue when `ethtool -N` adds a rule and moves back when it is deleted. The other flows never move. |
