@@ -9,7 +9,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 		return -EINVAL;
 	}
 
-	// Wire descriptors as a circular ring (no magic yet; credit mode gates fetch)
+	// Wire descriptors as a circular ring; the engine checks magic on adjacent ones it has no credit for yet
 	for (u32 i = 0; i < TX_RING_SIZE; i++) {
 		u32 next_idx = (i + 1) & TX_RING_MASK;
 		dma_addr_t next_phys =
@@ -18,7 +18,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 		tx_ring->hw_desc_ring_virt[i].next_lo = cpu_to_le32(PCI_DMA_L(next_phys));
 		tx_ring->hw_desc_ring_virt[i].next_hi = cpu_to_le32(PCI_DMA_H(next_phys));
 		u32 adj = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, TX_RING_SIZE, next_idx);
-		tx_ring->hw_desc_ring_virt[i].control = cpu_to_le32(adj << XDMA_DESC_ADJ_SHIFT);
+		tx_ring->hw_desc_ring_virt[i].control = cpu_to_le32(DESC_MAGIC | (adj << XDMA_DESC_ADJ_SHIFT));
 	}
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
