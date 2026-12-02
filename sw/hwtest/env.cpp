@@ -410,6 +410,10 @@ void TopologyEnv::teardown_netns() {
     (*port)->rtnl.reset();
     (*port)->ns_fd.reset();
   }
+  for (const std::unique_ptr<Port>* port : {&this->_dut, &this->_far}) {
+    if (*port && !(*port)->ns.empty())
+      shell_status("ip -n " + (*port)->ns + " link set dev " + (*port)->name + " netns 1");
+  }
   for (const char* ns : {dut_ns, far_ns}) {
     if (fs::exists(std::string("/run/netns/") + ns))
       shell_status(std::string("ip netns del ") + ns);
