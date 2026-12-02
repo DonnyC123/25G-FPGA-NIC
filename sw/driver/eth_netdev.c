@@ -683,6 +683,7 @@ static void eth_tx_queue_remove(struct net_device_priv* xndev) {
 	netif_tx_stop_queue(txq);
 	__netif_tx_unlock_bh(txq);
 	netif_set_real_num_tx_queues(xndev->net_dev, q);
+	netif_tx_start_queue(txq);
 
 	tx_ring_down(tx_ring);
 	// Let the stopped engine's last words leave the H2C stream before the arbiter drops the channel

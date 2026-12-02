@@ -53,7 +53,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 
 	// Error bits are sticky and keep the engine from running again until read-cleared
 	w = read_register(&engine->regs->status_rc);
-	if (w & ~(XDMA_STAT_BUSY | XDMA_STAT_DESC_COMPLETED))
+	if (w & ~(XDMA_STAT_BUSY | XDMA_STAT_DESC_COMPLETED | XDMA_STAT_IDLE_STOPPED))
 		netdev_warn(tx_ring->net_dev, "tx %u engine status was 0x%08x\n", tx_ring->queue, w);
 
 	w = read_register(&sgdma->credits);
