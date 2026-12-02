@@ -359,7 +359,7 @@ StreamResult BackgroundStream::stop() {
 
   std::vector<std::string> forced(this->_conns.size());
   const auto all_done = [&](std::atomic<bool> Conn::* done) {
-    return std::ranges::all_of(this->_conns, [&](const auto& conn) { return (*conn).*done; });
+    return std::ranges::all_of(this->_conns, [&](const auto& conn) { return ((*conn).*done).load(); });
   };
   wait_until(stop_grace, [&] { return all_done(&Conn::tx_done); });
   for (std::size_t i = 0; i < this->_conns.size(); i++) {
