@@ -3,6 +3,7 @@ module rx_fifo_ctrl
   import rx_meta_pkg::*;
 #(
   parameter  int FIFO_DEPTH = 64,
+  parameter  int META_DELAY = 0,
   localparam int USED_W     = $clog2(FIFO_DEPTH) + 1
 ) (
   input  logic                                     s_clk,
@@ -38,6 +39,7 @@ module rx_fifo_ctrl
 
   logic                          commit_data;
   logic                          revert_data;
+  logic                          frame_commit;
   logic                          meta_push;
   logic                          meta_ready;
   logic                          fifo_full;
@@ -62,8 +64,19 @@ module rx_fifo_ctrl
   always_comb begin
     commit_data = eth_stream_i.valid && eth_stream_i.last;
     revert_data = eth_stream_i.drop || (eth_stream_i.valid && fifo_full) || (commit_data && !meta_ready);
-    meta_push   = commit_data && !revert_data;
+    frame_commit = commit_data && !revert_data;
   end
+
+  data_pipeline #(
+      .DATA_W    ($bits(frame_commit)),
+      .PIPE_DEPTH(META_DELAY),
+      .RST_EN    (1)
+  ) meta_push_pipeline_inst (
+      .clk   (s_clk),
+      .rst   (s_rst),
+      .data_i(frame_commit),
+      .data_o(meta_push)
+  );
 
   async_packet_fifo #(
       .WR_DATA_W (ETH_DATA_W),

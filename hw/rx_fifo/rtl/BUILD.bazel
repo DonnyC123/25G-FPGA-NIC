@@ -9,6 +9,7 @@ verilog_library(
         "//hw/common/pkg:rx_meta_pkg",
         "//hw/rtl_utils:async_fifo",
         "//hw/rtl_utils:async_packet_fifo",
+        "//hw/rtl_utils:data_pipeline",
         "//hw/rtl_utils:skid_buffer",
         "//hw/rtl_utils/if:axi_stream_if",
     ],
