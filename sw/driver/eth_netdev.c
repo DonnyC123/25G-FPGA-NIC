@@ -833,16 +833,24 @@ static netdev_features_t eth_features_check(struct sk_buff* skb, struct net_devi
 	return features;
 }
 
-// RX buffers are sized from the MTU at open, so a running interface is reopened
+// RX buffers and their pools are sized from the MTU, so a running interface is reopened around the resize
 static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
-	if (!netif_running(net_dev)) {
-		WRITE_ONCE(net_dev->mtu, new_mtu);
-		return 0;
-	}
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+	bool running = netif_running(net_dev);
+	int rv = 0;
 
-	eth_close(net_dev);
+	if (running)
+		eth_close(net_dev);
 	WRITE_ONCE(net_dev->mtu, new_mtu);
-	return eth_open(net_dev);
+
+	for (int q = 0; !rv && q < xndev->num_rx_queues; q++)
+		rv = rx_ring_size_buffers(xndev->rx_rings[q]);
+	if (running) {
+		int open_rv = eth_open(net_dev);
+		if (!rv)
+			rv = open_rv;
+	}
+	return rv;
 }
 
 static int eth_set_features(struct net_device* net_dev, netdev_features_t features) {

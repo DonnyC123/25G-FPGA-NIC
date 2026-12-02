@@ -347,6 +347,7 @@ int tx_napi_poll(struct napi_struct* napi, int weight);
 // eth_rx_ring.c
 int rx_ring_init(struct net_device_priv* xndev, u16 queue);
 void rx_ring_free(struct xdma_rx_ring* rx_ring);
+int rx_ring_size_buffers(struct xdma_rx_ring* rx_ring);
 int stop_rx_sgdma(struct xdma_rx_ring* rx_ring);
 void free_rx_pages(struct xdma_rx_ring* rx_ring);
 void rx_xdma_desc_set(struct xdma_rx_ring* rx_ring, u32 idx, dma_addr_t dma, int len);

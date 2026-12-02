@@ -116,6 +116,40 @@ int stop_rx_sgdma(struct xdma_rx_ring* rx_ring) {
 	return 0;
 }
 
+// The pool lives with the ring, so a restart never destroys it while the stack still holds its pages
+int rx_ring_size_buffers(struct xdma_rx_ring* rx_ring) {
+	u32 frame_len = sizeof(struct eth_rx_meta) + VLAN_ETH_HLEN + rx_ring->net_dev->mtu + ETH_FCS_LEN;
+	u32 shinfo_len = SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
+	page_pool_destroy(rx_ring->page_pool);
+	rx_ring->page_pool = NULL;
+
+	// One buffer holds a whole frame; build_skb needs the headroom and shared info around it
+	rx_ring->buffer_len = max_t(u32, frame_len, RX_BUFFER_LEN);
+	rx_ring->page_order = get_order(RX_HEADROOM + rx_ring->buffer_len + shinfo_len);
+
+	struct page_pool_params params = {
+		.flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV,
+		.order = rx_ring->page_order,
+		.pool_size = rx_ring->count,
+		.nid = dev_to_node(rx_ring->dev),
+		.dev = rx_ring->dev,
+		.napi = &rx_ring->napi,
+		.dma_dir = DMA_FROM_DEVICE,
+		.offset = RX_HEADROOM,
+		.max_len = rx_ring->buffer_len,
+	};
+
+	struct page_pool* pool = page_pool_create(&params);
+	if (IS_ERR(pool)) {
+		pr_err("Failed to create page_pool: %ld\n", PTR_ERR(pool));
+		return PTR_ERR(pool);
+	}
+
+	rx_ring->page_pool = pool;
+	return 0;
+}
+
 int rx_ring_init(struct net_device_priv* xndev, u16 queue) {
 	struct xdma_engine* c2h_engine = &xndev->xdev->engine_c2h[xndev->rx_chans[queue]];
 	struct xdma_dev* xdev = xndev->xdev;
@@ -163,10 +197,15 @@ int rx_ring_init(struct net_device_priv* xndev, u16 queue) {
 	}
 
 	netif_napi_add(rx_ring->net_dev, &rx_ring->napi, rx_napi_poll);
+	if (rx_ring_size_buffers(rx_ring))
+		goto err_page_pool;
 
 	xndev->rx_rings[queue] = rx_ring;
 	return 0;
 
+err_page_pool:
+	netif_napi_del(&rx_ring->napi);
+	kfree(rx_ring->sw_ring);
 err_sw_ring:
 	dma_free_coherent(rx_ring->dev, hw_res_ring_size, rx_ring->hw_res_ring_virt, rx_ring->hw_res_ring_phys);
 err_hw_res_ring:
@@ -185,6 +224,7 @@ void rx_ring_free(struct xdma_rx_ring* rx_ring) {
 	size_t hw_res_ring_size = sizeof(*rx_ring->hw_res_ring_virt) * c2h_engine->desc_max;
 
 	netif_napi_del(&rx_ring->napi);
+	page_pool_destroy(rx_ring->page_pool);
 
 	kfree(rx_ring->sw_ring);
 
@@ -195,44 +235,9 @@ void rx_ring_free(struct xdma_rx_ring* rx_ring) {
 	kfree(rx_ring);
 }
 
-static int rx_page_pool_create(struct xdma_rx_ring* rx_ring) {
-	struct page_pool_params params = {
-		.flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV,
-		.order = rx_ring->page_order,
-		.pool_size = rx_ring->count,
-		.nid = dev_to_node(rx_ring->dev),
-		.dev = rx_ring->dev,
-		.napi = &rx_ring->napi,
-		.dma_dir = DMA_FROM_DEVICE,
-		.offset = RX_HEADROOM,
-		.max_len = rx_ring->buffer_len,
-	};
-
-	struct page_pool* pool = page_pool_create(&params);
-	if (IS_ERR(pool))
-		return PTR_ERR(pool);
-
-	rx_ring->page_pool = pool;
-	return 0;
-}
-
-// One buffer holds a whole frame; build_skb needs the headroom and shared info around it
-static void rx_size_buffers(struct xdma_rx_ring* rx_ring) {
-	u32 frame_len = sizeof(struct eth_rx_meta) + VLAN_ETH_HLEN + rx_ring->net_dev->mtu + ETH_FCS_LEN;
-	u32 shinfo_len = SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
-
-	rx_ring->buffer_len = max_t(u32, frame_len, RX_BUFFER_LEN);
-	rx_ring->page_order = get_order(RX_HEADROOM + rx_ring->buffer_len + shinfo_len);
-}
-
 static int alloc_rx_pages(struct xdma_rx_ring* rx_ring) {
-	rx_size_buffers(rx_ring);
-
-	int rv = rx_page_pool_create(rx_ring);
-	if (rv) {
-		pr_err("Failed to create page_pool: %d\n", rv);
-		return rv;
-	}
+	if (!rx_ring->page_pool)
+		return -ENOMEM;
 
 	for (size_t buff_idx = 0; buff_idx < rx_ring->count; buff_idx++) {
 		struct page* page = page_pool_alloc_pages(rx_ring->page_pool, GFP_KERNEL);
@@ -268,9 +273,6 @@ void free_rx_pages(struct xdma_rx_ring* rx_ring) {
 		bi->page = NULL;
 		bi->dma = 0;
 	}
-
-	page_pool_destroy(rx_ring->page_pool);
-	rx_ring->page_pool = NULL;
 }
 
 static irqreturn_t rx_irq_handler(int irq, void* dev_id) {
