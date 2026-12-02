@@ -117,6 +117,10 @@ TEST_F(StressTest, ReconfigureUnderTraffic) {
   for (std::size_t i = actions.size() > 5 ? actions.size() - 5 : 0; i < actions.size(); i++)
     recent += "\n  step " + std::to_string(i) + ": " + actions[i];
   recent += "\n  at restore:" + chan_masks();
+  if (const UserBar* bar = env().bar()) {
+    for (int p = 0; p < 2; p++)
+      recent += "\n  port " + std::to_string(p) + " tx_state " + bar->tx_state(p);
+  }
   env().restore();
   ASSERT_TRUE(env().settle()) << "link dead after restore; last churn steps:" << recent;
   const std::vector<std::uint64_t> mark = progress(forward, reverse);

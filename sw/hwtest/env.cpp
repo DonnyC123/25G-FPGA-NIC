@@ -78,6 +78,15 @@ std::uint32_t UserBar::read(int dev_port, std::uint32_t off) const {
   return *reg;
 }
 
+std::string UserBar::tx_state(int dev_port) const {
+  const std::uint32_t word = this->read(dev_port, nic_reg_tx_state);
+  std::array<char, 96> text{};
+  std::snprintf(text.data(), text.size(),
+                "lock 0x%x h2c_valid 0x%x h2c_ready 0x%x out_valid %u out_ready %u", word & 0xF,
+                word >> 4 & 0xF, word >> 8 & 0xF, word >> 12 & 1, word >> 13 & 1);
+  return text.data();
+}
+
 TopologyEnv::TopologyEnv(Options options, bool pair) : _options(std::move(options)), _pair(pair) {}
 
 Path TopologyEnv::path(Direction dir) {
@@ -339,6 +348,7 @@ std::string TopologyEnv::describe() {
                       this->_bar->read(port->dev_port, nic_reg_rss_ctrl),
                       this->_bar->read(port->dev_port, nic_reg_tx_chan));
         text += regs.data();
+        text += " tx_state " + this->_bar->tx_state(port->dev_port);
       }
     }
     text += "\n";

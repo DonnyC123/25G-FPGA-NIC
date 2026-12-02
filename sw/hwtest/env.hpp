@@ -31,6 +31,7 @@ inline constexpr std::uint32_t nic_reg_mac_hi = 0x050;
 inline constexpr std::uint32_t nic_reg_mc_hash_lo = 0x054;
 inline constexpr std::uint32_t nic_reg_mc_hash_hi = 0x058;
 inline constexpr std::uint32_t nic_reg_filter = 0x05C;
+inline constexpr std::uint32_t nic_reg_tx_state = 0x068;
 inline constexpr std::uint32_t rss_ctrl_chan_shift = 8;
 inline constexpr std::uint32_t reta_entry_bits = 2;
 
@@ -42,6 +43,7 @@ class UserBar {
   ~UserBar();
 
   std::uint32_t read(int dev_port, std::uint32_t off) const;
+  std::string tx_state(int dev_port) const;
 
  private:
   void* _base = nullptr;
