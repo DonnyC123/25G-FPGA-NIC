@@ -13,9 +13,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import Ctx, DemoError  # noqa: E402
 from demos import DEMOS  # noqa: E402
-from nicstat import Bar, Config, probe  # noqa: E402
+from nicstat import QUEUE_IRQ, Bar, Config, probe  # noqa: E402
 from tui import BOLD, CYAN, GREEN, GREY, RED, RESET, WHITE, YELLOW, pad  # noqa: E402
 
+PORTS_FILE = "/run/nicdemo_ports"
+ALIASES = {"fpga0": "enp1s0", "fpga1": "enp1s0d1", "nic0": "enp2s0f0", "nic1": "enp2s0f1"}
+NAMES = {v: k for k, v in ALIASES.items()}
 ORDER = ["linerate", "tso", "csum", "rss", "ntuple", "arfs", "pause", "filter", "vlan", "channels"]
 
 
@@ -27,7 +30,9 @@ def print_list() -> None:
         print(f"     {GREY}visual: {d.visual}{RESET}")
     print(f"\n Run one:  {BOLD}sudo python3 sw/demo/nicdemo.py <name>{RESET}   (all: run every demo in order)")
     print(f" Before a demo:  {BOLD}sudo python3 sw/demo/nicdemo.py check{RESET}")
-    print(f" If the NIC gets stuck:  {BOLD}sudo python3 sw/demo/nicdemo.py reset{RESET}\n")
+    print(f" If the NIC gets stuck:  {BOLD}sudo python3 sw/demo/nicdemo.py reset{RESET}")
+    print(f" Pick the ports:  {BOLD}sudo python3 sw/demo/nicdemo.py ports{RESET}, then "
+          f"{BOLD}setup --p0 fpga0 --p1 nic0{RESET}\n")
 
 
 def run(cmd: str) -> subprocess.CompletedProcess:
@@ -61,7 +66,7 @@ def check(cfg: Config) -> bool:
     item(run(f"ping -c 2 -W 1 {cfg.ips[1]}").returncode == 0, f"ping {cfg.ips[0]} → {cfg.ips[1]}",
          "check the cable / carrier; see the hw-test recovery steps")
     for p in range(2):
-        item(bool(cfg.drivers[p]), f"{cfg.ifs[p]} driver: {cfg.drivers[p] or 'not found'}",
+        item(bool(cfg.drivers[p]), f"p{p} {NAMES.get(cfg.ifs[p], cfg.ifs[p])} ({cfg.ifs[p]}) driver: {cfg.drivers[p] or 'not found'}",
              "sudo python3 sw/demo/nicdemo.py setup (with the same --p0/--p1)")
     fpga_ports = [p for p in range(2) if cfg.fpga(p)]
     bar = Bar(cfg.pci) if fpga_ports else None
@@ -88,28 +93,80 @@ def check(cfg: Config) -> bool:
     return ok
 
 
+def ns_ip(ns: str) -> str:
+    return f"ip -n {ns}" if ns else "ip"
+
+
+def ns_devs(ns: str) -> list[str]:
+    out = []
+    for line in run(f"{ns_ip(ns)} -o link show").stdout.splitlines():
+        parts = line.split()
+        if len(parts) > 1:
+            out.append(parts[1].rstrip(":").split("@")[0])
+    return out
+
+
+def port_name(arg: str | None, default: str) -> str:
+    return ALIASES.get(arg, arg) if arg else default
+
+
+def read_ports() -> tuple[str, str] | None:
+    try:
+        with open(PORTS_FILE) as f:
+            parts = f.read().split()
+    except OSError:
+        return None
+    return (parts[0], parts[1]) if len(parts) == 2 else None
+
+
+def ports(cfg: Config) -> None:
+    script = (
+        "for i in /sys/class/net/*; do d=$(readlink $i/device/driver) || continue; "
+        "echo $(basename $i) $(basename $d) $(cat $i/carrier 2>/dev/null || echo 0); done"
+    )
+    pair = " → ".join(NAMES.get(i, i) for i in read_ports() or cfg.ifs)
+    print(f"\n{BOLD}Ports{RESET}  {GREY}(saved pair: {pair}){RESET}")
+    for ns in dict.fromkeys(("", cfg.ns[1])):
+        wrap = f"ip netns exec {ns} " if ns else ""
+        for line in run(f"{wrap}sh -c '{script}'").stdout.splitlines():
+            name, driver, carrier = (line.split() + ["", "", ""])[:3]
+            if driver not in QUEUE_IRQ:
+                continue
+            role = {cfg.ifs[0]: "p0 sender", cfg.ifs[1]: "p1 receiver"}.get(name, "")
+            link = f"{GREEN}link up{RESET}" if carrier == "1" else f"{RED}no link{RESET}"
+            print(f"  {BOLD}{pad(NAMES.get(name, ''), 6)}{RESET} {pad(name, 10)} {pad(driver, 8)} {pad(ns or 'root', 6)} "
+                  f"{link}  {CYAN}{role}{RESET}")
+    print(f"\n {GREY}switch: sudo python3 sw/demo/nicdemo.py setup --p0 fpga0 --p1 nic0  (any of {', '.join(ALIASES)}){RESET}\n")
+
+
 def setup(cfg: Config) -> None:
     p1 = cfg.ifs[1]
     ns = cfg.ns[1]
     cmds = []
     if not os.path.exists(f"/run/netns/{ns}"):
         cmds.append(f"ip netns add {ns}")
+    for n in dict.fromkeys(cfg.ns):
+        for line in run(f"{ns_ip(n)} -o -4 addr show").stdout.splitlines():
+            parts = line.split()
+            if len(parts) > 3 and parts[3].split("/")[0] in cfg.ips:
+                cmds.append(f"{ns_ip(n)} addr del {parts[3]} dev {parts[1]}")
+    cmds += [f"ip -n {ns} link set dev {d} netns 1" for d in ns_devs(ns) if d not in ("lo", p1)]
     if os.path.exists(f"/sys/class/net/{p1}"):
         cmds.append(f"ip link set dev {p1} netns {ns}")
     cmds.append(f"ip -n {ns} link set lo up")
     for p in range(2):
-        ipc = f"ip -n {cfg.ns[p]}" if cfg.ns[p] else "ip"
+        ipc = ns_ip(cfg.ns[p])
         ethc = f"ip netns exec {cfg.ns[p]} ethtool" if cfg.ns[p] else "ethtool"
-        for line in run(f"{ipc} -o -4 addr show").stdout.splitlines():
-            parts = line.split()
-            if len(parts) > 3 and parts[1] != cfg.ifs[p] and parts[3].startswith(f"{cfg.ips[p]}/"):
-                cmds.append(f"{ipc} addr del {parts[3]} dev {parts[1]}")
         if not cfg.fpga(p) and cfg.fpga(1 - p):
             cmds += [
                 f"{ethc} -s {cfg.ifs[p]} autoneg off speed 25000 duplex full",
                 f"{ethc} --set-fecparam {cfg.ifs[p]} encoding off",
             ]
+        elif not cfg.fpga(p):
+            cmds += [f"{ethc} -s {cfg.ifs[p]} autoneg on", f"{ethc} --set-fecparam {cfg.ifs[p]} encoding auto"]
         cmds += [f"{ipc} addr replace {cfg.ips[p]}/24 dev {cfg.ifs[p]}", f"{ipc} link set dev {cfg.ifs[p]} up"]
+    with open(PORTS_FILE, "w") as f:
+        f.write(f"{cfg.ifs[0]} {cfg.ifs[1]}\n")
     for cmd in cmds:
         print(f"{GREY}${RESET} {cmd}")
         r = run(cmd)
@@ -191,9 +248,9 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="demos: " + ", ".join(names),
     )
-    ap.add_argument("demo", choices=["list", "check", "setup", "reset", "all"] + names)
-    ap.add_argument("--p0", default=Config.ifs[0], help="sending port, root netns (default %(default)s)")
-    ap.add_argument("--p1", default=Config.ifs[1], help="receiving port, moved into netns peer (default %(default)s)")
+    ap.add_argument("demo", choices=["list", "check", "setup", "reset", "ports", "all"] + names)
+    ap.add_argument("--p0", help="sending port in the root netns: fpga0, fpga1, nic0, nic1 or an ifname (default: saved pair, else fpga0)")
+    ap.add_argument("--p1", help="receiving port moved into netns peer (default: saved pair, else fpga1)")
     ap.add_argument("--secs", type=float, default=0, help="seconds per phase (default: per demo)")
     ap.add_argument("--auto", action="store_true", help="don't wait for Enter between phases")
     ap.add_argument("--quick", action="store_true", help="run straight through with 4 s phases (implies --auto)")
@@ -221,8 +278,16 @@ def main() -> None:
         return
     if os.geteuid() != 0:
         sys.exit("run with sudo: the demos program ethtool, IRQ affinity and read the NIC BAR")
-    cfg = Config(ifs=(args.p0, args.p1))
+    saved = read_ports() or Config.ifs
+    p0 = port_name(args.p0, saved[0])
+    p1 = port_name(args.p1, saved[1])
+    if p0 == p1:
+        sys.exit(f"--p0 and --p1 are both {p0}: pick two different ports")
+    cfg = Config(ifs=(p0, p1))
     probe(cfg)
+    if args.demo == "ports":
+        ports(cfg)
+        return
     if args.demo == "setup":
         setup(cfg)
         probe(cfg)

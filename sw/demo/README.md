@@ -74,24 +74,37 @@ Ports, namespace, IPs and PCI address can be overridden with `NIC_P0`, `NIC_P1`,
 ## Testing against another NIC
 
 `--p0` (sender, root netns) and `--p1` (receiver, netns `peer`) pick any two cabled ports, so the same demos run
-FPGA → FPGA, FPGA → commercial card, commercial card → FPGA, or between two commercial ports.
+FPGA → FPGA, FPGA → commercial card, commercial card → FPGA, or between two commercial ports. The four ports
+have short names:
+
+| Name | Interface | Card |
+|---|---|---|
+| `fpga0` | `enp1s0` | FPGA port 0 |
+| `fpga1` | `enp1s0d1` | FPGA port 1 |
+| `nic0` | `enp2s0f0` | QLogic FastLinQ (qede) port 0 |
+| `nic1` | `enp2s0f1` | QLogic FastLinQ (qede) port 1 |
+
+Recable, run `setup` once with the pair, and every later command uses it until the next `setup` or a reboot
+(the pair is saved in `/run/nicdemo_ports`):
 
 ```sh
-sudo python3 sw/demo/nicdemo.py setup --p0 enp1s0 --p1 enp2s0f0   # FPGA sends, qede receives
-sudo python3 sw/demo/nicdemo.py tso --p0 enp1s0 --p1 enp2s0f0
-sudo python3 sw/demo/nicdemo.py setup --p0 enp2s0f0 --p1 enp1s0   # qede sends, FPGA receives
-sudo python3 sw/demo/nicdemo.py rss --p0 enp2s0f0 --p1 enp1s0
+sudo python3 sw/demo/nicdemo.py ports                       # all 4 ports: driver, netns, link, current role
+sudo python3 sw/demo/nicdemo.py setup --p0 fpga0 --p1 nic0  # FPGA sends, qede receives
+sudo python3 sw/demo/nicdemo.py all --quick
+sudo python3 sw/demo/nicdemo.py setup --p0 nic0 --p1 fpga0  # qede sends, FPGA receives
+sudo python3 sw/demo/nicdemo.py setup --p0 fpga0 --p1 fpga1 # back to the FPGA loop
 ```
+
+`setup` clears the demo IPs everywhere, returns every other port from `peer` to the root netns, moves `--p1`
+in, and sets qede link mode for its partner (forced 25G/FEC off against the FPGA, autoneg against qede).
 
 - Each port's driver is detected. FPGA ports read counters from BAR0 by `dev_port`; other ports read
   `ethtool -S` (qede: `brb_discards`+`no_buff_discards` as overflow, `rx_crc_errors`, `mac_filter_discards`,
   `rx_pause_frames`/`tx_pause_frames`). Queue IRQs are `<if>-rx-N` on the FPGA and `<if>-fp-N` on qede.
-- `setup` moves the chosen port into `peer`, removes the demo IP from any other port holding it, and forces a
-  non-FPGA port cabled to the FPGA to 25G with autoneg and FEC off (the FPGA PCS has neither).
 - Features a driver marks `[fixed]` (qede: RX checksum, VLAN insert/strip) are logged and left as is.
 - TX features (tso, csum TX, vlan TX) are exercised on `--p0`; RX features (rss, ntuple, arfs, filter, pause,
   csum RX, channels) on `--p1`. Swap the ports to test the other card's side.
-- `reset` only reloads the FPGA driver; pass it the same `--p0`/`--p1` so its `setup` step rebuilds that topology.
+- `reset` only reloads the FPGA driver, then reruns `setup` for the saved pair.
 
 ## Before a demo
 
