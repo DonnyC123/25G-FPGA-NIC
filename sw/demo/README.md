@@ -71,6 +71,28 @@ promisc, multicast groups).
 Ports, namespace, IPs and PCI address can be overridden with `NIC_P0`, `NIC_P1`, `NIC_NS`, `NIC_IP0`,
 `NIC_IP1`, `NIC_PCI`.
 
+## Testing against another NIC
+
+`--p0` (sender, root netns) and `--p1` (receiver, netns `peer`) pick any two cabled ports, so the same demos run
+FPGA → FPGA, FPGA → commercial card, commercial card → FPGA, or between two commercial ports.
+
+```sh
+sudo python3 sw/demo/nicdemo.py setup --p0 enp1s0 --p1 enp2s0f0   # FPGA sends, qede receives
+sudo python3 sw/demo/nicdemo.py tso --p0 enp1s0 --p1 enp2s0f0
+sudo python3 sw/demo/nicdemo.py setup --p0 enp2s0f0 --p1 enp1s0   # qede sends, FPGA receives
+sudo python3 sw/demo/nicdemo.py rss --p0 enp2s0f0 --p1 enp1s0
+```
+
+- Each port's driver is detected. FPGA ports read counters from BAR0 by `dev_port`; other ports read
+  `ethtool -S` (qede: `brb_discards`+`no_buff_discards` as overflow, `rx_crc_errors`, `mac_filter_discards`,
+  `rx_pause_frames`/`tx_pause_frames`). Queue IRQs are `<if>-rx-N` on the FPGA and `<if>-fp-N` on qede.
+- `setup` moves the chosen port into `peer`, removes the demo IP from any other port holding it, and forces a
+  non-FPGA port cabled to the FPGA to 25G with autoneg and FEC off (the FPGA PCS has neither).
+- Features a driver marks `[fixed]` (qede: RX checksum, VLAN insert/strip) are logged and left as is.
+- TX features (tso, csum TX, vlan TX) are exercised on `--p0`; RX features (rss, ntuple, arfs, filter, pause,
+  csum RX, channels) on `--p1`. Swap the ports to test the other card's side.
+- `reset` only reloads the FPGA driver; pass it the same `--p0`/`--p1` so its `setup` step rebuilds that topology.
+
 ## Before a demo
 
 1. `sudo python3 sw/demo/nicdemo.py check`. In particular PCIe must be 8GT/s x8: at Gen2, RX overflows at

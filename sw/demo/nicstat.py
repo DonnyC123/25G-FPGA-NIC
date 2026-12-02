@@ -18,6 +18,17 @@ REGS = {
     "rx_pause": 0x98,
     "tx_pause": 0x9C,
 }
+STATS = {
+    "ovf": ("brb_discards", "no_buff_discards"),
+    "crc": ("rx_crc_errors",),
+    "pcs": ("rx_align_errors", "rx_carrier_errors"),
+    "undersize": ("rx_undersize_packets",),
+    "filtered": ("mac_filter_discards",),
+    "rx_pause": ("rx_pause_frames",),
+    "tx_pause": ("tx_pause_frames",),
+}
+FPGA_DRIVER = "eth_mod"
+QUEUE_IRQ = {FPGA_DRIVER: "rx", "qede": "fp"}
 WIRE_OVERHEAD = 24
 LINE_GBPS = 25.0
 
@@ -35,6 +46,47 @@ class Config:
     )
     pci: str = os.environ.get("NIC_PCI", "0000:01:00.0")
     ncpu: int = field(default_factory=lambda: os.cpu_count() or 4)
+    drivers: tuple[str, str] = (FPGA_DRIVER, FPGA_DRIVER)
+    hw_ports: tuple[int, int] = (0, 1)
+
+    def fpga(self, p: int) -> bool:
+        return self.drivers[p] == FPGA_DRIVER
+
+    def rxq_prefix(self, p: int) -> str:
+        return f"{self.ifs[p]}-{QUEUE_IRQ.get(self.drivers[p], 'rx')}-"
+
+    def rxq_irq(self, p: int, q: int) -> str:
+        return f"{self.rxq_prefix(p)}{q}"
+
+
+def in_ns(ns: str, argv: list[str]) -> list[str]:
+    return ["ip", "netns", "exec", ns] + argv if ns else argv
+
+
+def probe(cfg: Config) -> None:
+    drivers = []
+    hw = []
+    for p, ifname in enumerate(cfg.ifs):
+        script = f"basename $(readlink /sys/class/net/{ifname}/device/driver) && cat /sys/class/net/{ifname}/dev_port"
+        out = []
+        for ns in dict.fromkeys((cfg.ns[p], "")):
+            r = subprocess.run(in_ns(ns, ["sh", "-c", script]), capture_output=True, text=True)
+            out = r.stdout.split()
+            if r.returncode == 0 and len(out) == 2:
+                break
+        drivers.append(out[0] if out else "")
+        hw.append(int(out[1]) if len(out) == 2 and out[1].isdigit() else p)
+    cfg.drivers = (drivers[0], drivers[1])
+    cfg.hw_ports = (hw[0], hw[1])
+
+
+def parse_ethtool_stats(text: str) -> dict[str, int]:
+    raw = {}
+    for line in text.splitlines():
+        name, sep, val = line.rpartition(":")
+        if sep and val.strip().isdigit():
+            raw[name.strip()] = int(val)
+    return {k: sum(raw.get(n, 0) for n in names) for k, names in STATS.items()}
 
 
 class Bar:
@@ -137,7 +189,7 @@ class Snap:
 class Sampler:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
-        self.bar = Bar(cfg.pci)
+        self.bar = Bar(cfg.pci) if cfg.fpga(0) or cfg.fpga(1) else None
         self.ns_proc: subprocess.Popen | None = None
         if cfg.ns[1]:
             self.ns_proc = subprocess.Popen(
@@ -158,6 +210,15 @@ class Sampler:
             return f"/proc/{self.ns_proc.pid}/net/{name}"
         return f"/proc/self/net/{name}"
 
+    def port_regs(self, p: int) -> dict[str, int]:
+        if self.cfg.fpga(p) and self.bar:
+            return self.bar.port(self.cfg.hw_ports[p])
+        argv = ["ethtool", "-S", self.cfg.ifs[p]]
+        if self.cfg.ns[p] and self.ns_proc:
+            argv = ["nsenter", f"--net=/proc/{self.ns_proc.pid}/ns/net"] + argv
+        r = subprocess.run(argv, capture_output=True, text=True)
+        return parse_ethtool_stats(r.stdout)
+
     def snap(self) -> Snap:
         devs = [parse_net_dev(read(self.proc_path(p, "dev"))) for p in range(2)]
         empty = {"rx_bytes": 0, "rx_packets": 0, "rx_drop": 0, "tx_bytes": 0, "tx_packets": 0, "tx_drop": 0}
@@ -168,7 +229,7 @@ class Sampler:
             t=time.monotonic(),
             dev=[devs[p].get(self.cfg.ifs[p], empty) for p in range(2)],
             extra=extra,
-            reg=[self.bar.port(p) for p in range(2)],
+            reg=[self.port_regs(p) for p in range(2)],
             irq=parse_interrupts(read("/proc/interrupts"), tuple(f"{i}-" for i in self.cfg.ifs)),
             cpu=parse_cpus(read("/proc/stat")),
             retrans=parse_retrans(read("/proc/self/net/snmp")),

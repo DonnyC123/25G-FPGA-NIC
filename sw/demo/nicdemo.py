@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import Ctx, DemoError  # noqa: E402
 from demos import DEMOS  # noqa: E402
-from nicstat import Bar, Config  # noqa: E402
+from nicstat import Bar, Config, probe  # noqa: E402
 from tui import BOLD, CYAN, GREEN, GREY, RED, RESET, WHITE, YELLOW, pad  # noqa: E402
 
 ORDER = ["linerate", "tso", "csum", "rss", "ntuple", "arfs", "pause", "filter", "vlan", "channels"]
@@ -60,20 +60,24 @@ def check(cfg: Config) -> bool:
     item(cfg.ips[1] in run(f"ip netns exec {ns} ip -4 addr show dev {p1}").stdout, f"{p1} has {cfg.ips[1]}")
     item(run(f"ping -c 2 -W 1 {cfg.ips[1]}").returncode == 0, f"ping {cfg.ips[0]} → {cfg.ips[1]}",
          "check the cable / carrier; see the hw-test recovery steps")
-    bar = Bar(cfg.pci)
-    if bar.error:
+    for p in range(2):
+        item(bool(cfg.drivers[p]), f"{cfg.ifs[p]} driver: {cfg.drivers[p] or 'not found'}",
+             "sudo python3 sw/demo/nicdemo.py setup (with the same --p0/--p1)")
+    fpga_ports = [p for p in range(2) if cfg.fpga(p)]
+    bar = Bar(cfg.pci) if fpga_ports else None
+    if bar and bar.error:
         item(False, f"BAR0 of {cfg.pci} readable", bar.error)
-    else:
-        for p in range(2):
-            st = bar.status(p)
-            item(st != 0xFFFFFFFF and bool(st & 1), f"port{p} RX PCS locked (status {st:#x})",
+    elif bar:
+        for p in fpga_ports:
+            st = bar.status(cfg.hw_ports[p])
+            item(st != 0xFFFFFFFF and bool(st & 1), f"{cfg.ifs[p]} RX PCS locked (status {st:#x})",
                  "0xffffffff means the FPGA was reprogrammed under the driver: rmmod, PCI reset, reload")
-    lnk = run(f"lspci -s {cfg.pci} -vv").stdout
+    lnk = run(f"lspci -s {cfg.pci} -vv").stdout if fpga_ports else ""
     m = re.search(r"LnkSta:\s+Speed ([\d.]+GT/s)[^,]*, Width (x\d+)", lnk)
     if m:
         item(m.group(1) == "8GT/s" and m.group(2) == "x8", f"PCIe link {m.group(1)} {m.group(2)}",
              "Gen2 caps RX at ~20 Gb/s and causes drops: retrain the root port to Gen3 before benchmarking")
-    else:
+    elif fpga_ports:
         item(False, "PCIe link status readable", "lspci -vv needs root", warn=True)
     irqb = run("systemctl is-active irqbalance").stdout.strip()
     item(irqb != "active", "irqbalance stopped", "sudo systemctl stop irqbalance (it moves the IRQs the steering demos pin)",
@@ -85,20 +89,27 @@ def check(cfg: Config) -> bool:
 
 
 def setup(cfg: Config) -> None:
-    p0, p1 = cfg.ifs
+    p1 = cfg.ifs[1]
     ns = cfg.ns[1]
     cmds = []
     if not os.path.exists(f"/run/netns/{ns}"):
         cmds.append(f"ip netns add {ns}")
     if os.path.exists(f"/sys/class/net/{p1}"):
         cmds.append(f"ip link set dev {p1} netns {ns}")
-    cmds += [
-        f"ip -n {ns} link set lo up",
-        f"ip -n {ns} addr replace {cfg.ips[1]}/24 dev {p1}",
-        f"ip -n {ns} link set dev {p1} up",
-        f"ip addr replace {cfg.ips[0]}/24 dev {p0}",
-        f"ip link set dev {p0} up",
-    ]
+    cmds.append(f"ip -n {ns} link set lo up")
+    for p in range(2):
+        ipc = f"ip -n {cfg.ns[p]}" if cfg.ns[p] else "ip"
+        ethc = f"ip netns exec {cfg.ns[p]} ethtool" if cfg.ns[p] else "ethtool"
+        for line in run(f"{ipc} -o -4 addr show").stdout.splitlines():
+            parts = line.split()
+            if len(parts) > 3 and parts[1] != cfg.ifs[p] and parts[3].startswith(f"{cfg.ips[p]}/"):
+                cmds.append(f"{ipc} addr del {parts[3]} dev {parts[1]}")
+        if not cfg.fpga(p) and cfg.fpga(1 - p):
+            cmds += [
+                f"{ethc} -s {cfg.ifs[p]} autoneg off speed 25000 duplex full",
+                f"{ethc} --set-fecparam {cfg.ifs[p]} encoding off",
+            ]
+        cmds += [f"{ipc} addr replace {cfg.ips[p]}/24 dev {cfg.ifs[p]}", f"{ipc} link set dev {cfg.ifs[p]} up"]
     for cmd in cmds:
         print(f"{GREY}${RESET} {cmd}")
         r = run(cmd)
@@ -127,7 +138,7 @@ def reset(cfg: Config) -> None:
         if r.returncode and r.stderr.strip():
             print(f"  {RED}{r.stderr.strip()}{RESET}")
     for _ in range(50):
-        if all(os.path.exists(f"/sys/class/net/{i}") for i in cfg.ifs):
+        if all(os.path.exists(f"/sys/class/net/{i}") for p, i in enumerate(cfg.ifs) if cfg.fpga(p) or not cfg.drivers[p]):
             break
         time.sleep(0.2)
     setup(cfg)
@@ -181,6 +192,8 @@ def main() -> None:
         epilog="demos: " + ", ".join(names),
     )
     ap.add_argument("demo", choices=["list", "check", "setup", "reset", "all"] + names)
+    ap.add_argument("--p0", default=Config.ifs[0], help="sending port, root netns (default %(default)s)")
+    ap.add_argument("--p1", default=Config.ifs[1], help="receiving port, moved into netns peer (default %(default)s)")
     ap.add_argument("--secs", type=float, default=0, help="seconds per phase (default: per demo)")
     ap.add_argument("--auto", action="store_true", help="don't wait for Enter between phases")
     ap.add_argument("--quick", action="store_true", help="run straight through with 4 s phases (implies --auto)")
@@ -208,15 +221,18 @@ def main() -> None:
         return
     if os.geteuid() != 0:
         sys.exit("run with sudo: the demos program ethtool, IRQ affinity and read the NIC BAR")
-    cfg = Config()
+    cfg = Config(ifs=(args.p0, args.p1))
+    probe(cfg)
     if args.demo == "setup":
         setup(cfg)
+        probe(cfg)
         check(cfg)
         return
     if args.demo == "check":
         sys.exit(0 if check(cfg) else 1)
     if args.demo == "reset":
         reset(cfg)
+        probe(cfg)
         sys.exit(0 if check(cfg) else 1)
 
     todo = ORDER if args.demo == "all" else [args.demo]

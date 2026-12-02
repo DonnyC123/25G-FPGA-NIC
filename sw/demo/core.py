@@ -119,7 +119,7 @@ class Ctx:
     def open(self) -> None:
         sampler = Sampler(self.cfg)
         self.sampler = sampler
-        if sampler.bar.error:
+        if sampler.bar and sampler.bar.error:
             self.log.append(f"warning: BAR0 not readable ({sampler.bar.error}); NIC counters read 0")
         self.screen.enter()
 
@@ -201,6 +201,8 @@ class Ctx:
             name, sep, val = line.strip().partition(":")
             if sep and val.strip():
                 out[name] = val.split()[0]
+                if "[fixed]" in val:
+                    out[name] += " fixed"
         return out
 
     def save_features(self, p: int, names: Sequence[str]) -> None:
@@ -209,7 +211,7 @@ class Ctx:
         first = key not in self.saved
         saved = self.saved.setdefault(key, {})
         for n in names:
-            if n not in saved and FEATURES[n] in current:
+            if n not in saved and FEATURES[n] in current and not current[FEATURES[n]].endswith("fixed"):
                 saved[n] = current[FEATURES[n]]
         if first:
 
@@ -222,8 +224,13 @@ class Ctx:
 
     def set_features(self, p: int, **kv: bool) -> None:
         self.save_features(p, list(kv))
-        args = " ".join(f"{n} {'on' if v else 'off'}" for n, v in kv.items())
-        self.sh(f"ethtool -K {self.ifname(p)} {args}", p)
+        current = self.features(p)
+        fixed = [n for n in kv if current.get(FEATURES[n], "").endswith("fixed")]
+        if fixed:
+            self.log.append(f"{self.ifname(p)}: {', '.join(fixed)} fixed by {self.cfg.drivers[p]}, left as is")
+        args = " ".join(f"{n} {'on' if v else 'off'}" for n, v in kv.items() if n not in fixed)
+        if args:
+            self.sh(f"ethtool -K {self.ifname(p)} {args}", p)
 
     def pause_state(self, p: int) -> tuple[bool, bool]:
         out = self.sh(f"ethtool -a {self.ifname(p)}", p, show=False)
@@ -281,7 +288,7 @@ class Ctx:
         return n
 
     def rx_irqs(self, p: int) -> dict[int, int]:
-        prefix = f"{self.ifname(p)}-rx-"
+        prefix = self.cfg.rxq_prefix(p)
         out = {}
         with open("/proc/interrupts") as f:
             for line in f:
@@ -328,7 +335,7 @@ class Ctx:
             cpu = cpus[q % len(cpus)]
             with open(path, "w") as f:
                 f.write(str(cpu))
-            self.log.append(f"host$ echo {cpu} > {path}  ({self.ifname(p)}-rx-{q})")
+            self.log.append(f"host$ echo {cpu} > {path}  ({self.cfg.rxq_irq(p, q)})")
 
     def port_file(self, p: int, path: str, value: str | None = None) -> str:
         if value is None:
@@ -587,7 +594,7 @@ def queue_panel(ctx: Ctx, p: int, tags: Callable[[], dict[int, str]] | None = No
         cols, _ = term_size()
         bar_w = max(10, min(36, cols - 70))
         qcpus = ctx.queue_cpus(p)
-        rates = {q: r.irq(f"{ctx.ifname(p)}-rx-{q}") for q in qcpus}
+        rates = {q: r.irq(ctx.cfg.rxq_irq(p, q)) for q in qcpus}
         top = max(list(rates.values()) + [1.0])
         extra = tags() if tags else {}
         lines = [f" {BOLD}{ctx.ifname(p)} RX queues{RESET}  {GREY}(interrupts/s per queue = where the NIC delivers frames){RESET}"]
@@ -601,7 +608,7 @@ def queue_panel(ctx: Ctx, p: int, tags: Callable[[], dict[int, str]] | None = No
                 f"{spark(h, 24, None, color)} {extra.get(q, '')}"
             )
         if not qcpus:
-            lines.append(f"   {RED}no {ctx.ifname(p)}-rx-* interrupts found{RESET}")
+            lines.append(f"   {RED}no {ctx.cfg.rxq_prefix(p)}* interrupts found{RESET}")
         return lines
 
     return panel

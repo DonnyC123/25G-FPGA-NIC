@@ -455,7 +455,7 @@ def demo_rss(ctx: Ctx) -> None:
             Metric(
                 f"q{q}",
                 f"rx-{q} interrupts",
-                lambda r, q=q: r.irq(f"{p1}-rx-{q}"),
+                lambda r, q=q: r.irq(ctx.cfg.rxq_irq(1, q)),
                 "/s",
                 color=QUEUE_COLORS[q % len(QUEUE_COLORS)],
             )
@@ -598,7 +598,7 @@ def demo_arfs(ctx: Ctx) -> None:
     metrics = [m_wire(ctx)]
     for q in qcpus:
         metrics.append(
-            Metric(f"q{q}", f"rx-{q} interrupts (CPU{qcpus[q]})", lambda r, q=q: r.irq(f"{p1}-rx-{q}"), "/s",
+            Metric(f"q{q}", f"rx-{q} interrupts (CPU{qcpus[q]})", lambda r, q=q: r.irq(ctx.cfg.rxq_irq(1, q)), "/s",
                    color=QUEUE_COLORS[q % len(QUEUE_COLORS)])
         )
     ctx.summary_metrics = metrics[1:]
