@@ -1,6 +1,7 @@
 #include <linux/if_packet.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <random>
 
 #include "build_mode.hpp"
@@ -12,29 +13,32 @@ using StressTest = HwTest;
 
 inline constexpr std::chrono::seconds churn_time{60};
 
-void churn(const Port& port, int step, std::mt19937& gen) {
+std::string churn(const Port& port, int step, std::mt19937& gen) {
   switch (step % 6) {
     case 0: {
       for (const std::uint32_t location : rule_locations(port)) del_rule(port, location);
-      ASSERT_EQ(reset_rss(port), 0);
-      const Channels ch = get_channels(port);
-      ASSERT_EQ(set_channels(port, 1 + static_cast<std::uint32_t>(gen() % ch.max_combined)), 0);
-      break;
+      EXPECT_EQ(reset_rss(port), 0);
+      const std::uint32_t n =
+          1 + static_cast<std::uint32_t>(gen() % get_channels(port).max_combined);
+      EXPECT_EQ(set_channels(port, n), 0);
+      return port.name + " channels " + std::to_string(n);
     }
-    case 1:
-      ASSERT_EQ(set_mtu(port, link_state(port).mtu == default_mtu ? jumbo_mtu : default_mtu), 0);
-      break;
+    case 1: {
+      const std::uint32_t mtu = link_state(port).mtu == default_mtu ? jumbo_mtu : default_mtu;
+      EXPECT_EQ(set_mtu(port, mtu), 0);
+      return port.name + " mtu " + std::to_string(mtu);
+    }
     case 2:
-      ASSERT_EQ(set_up(port, false), 0);
+      EXPECT_EQ(set_up(port, false), 0);
       sleep_for(std::chrono::milliseconds(200));
-      ASSERT_EQ(set_up(port, true), 0);
-      break;
+      EXPECT_EQ(set_up(port, true), 0);
+      return port.name + " down/up";
     case 3: {
       const std::uint32_t n = rx_rings(port);
       std::vector<std::uint32_t> reta(rss_reta_size);
       for (std::uint32_t& entry : reta) entry = static_cast<std::uint32_t>(gen() % n);
-      ASSERT_EQ(set_rss(port, reta, {}), 0);
-      break;
+      EXPECT_EQ(set_rss(port, reta, {}), 0);
+      return port.name + " random reta over " + std::to_string(n) + " queues";
     }
     case 4: {
       const Flow flow = make_flow(ip_proto_tcp, "10.77.0.2", "10.77.0.1",
@@ -42,37 +46,69 @@ void churn(const Port& port, int step, std::mt19937& gen) {
       Rule rule{.flow = flow, .ring = static_cast<std::uint32_t>(gen() % rx_rings(port))};
       const int err = add_rule(port, rule);
       EXPECT_TRUE(!err || err == EBUSY) << err;
-      break;
+      return port.name + " ntuple rule to ring " + std::to_string(rule.ring);
     }
-    case 5: {
+    default: {
       const Fd promisc = membership(port, PACKET_MR_PROMISC);
       sleep_for(std::chrono::milliseconds(100));
-      break;
+      return port.name + " promisc on/off";
     }
   }
+}
+
+std::vector<std::uint64_t> progress(const BackgroundStream& forward,
+                                    const BackgroundStream& reverse) {
+  std::vector<std::uint64_t> bytes = forward.conn_bytes();
+  for (const std::uint64_t conn : reverse.conn_bytes()) bytes.push_back(conn);
+  return bytes;
 }
 
 TEST_F(StressTest, ReconfigureUnderTraffic) {
   this->allow_missed();
   BackgroundStream forward(env().dut(), env().far(), {.streams = 2});
   BackgroundStream reverse(env().far(), env().dut(), {.streams = 2, .ip_v6 = true});
+  const std::vector<std::string> names = {"dut->far tcp4 #0", "dut->far tcp4 #1",
+                                          "far->dut tcp6 #0", "far->dut tcp6 #1"};
   const std::vector<Port*> ports = env().driver_ports();
   std::mt19937 gen(0x5EED);
   const auto deadline = std::chrono::steady_clock::now() + churn_time;
 
+  std::vector<std::uint64_t> last = progress(forward, reverse);
+  std::vector<int> stalled_at(names.size(), -1);
+  std::vector<std::string> actions;
+
   for (int step = 0; std::chrono::steady_clock::now() < deadline; step++) {
     const Port& port = *ports[gen() % ports.size()];
-    churn(port, step, gen);
-    if (testing::Test::HasFatalFailure()) return;
-    ASSERT_TRUE(wait_carrier(env().dut()) && wait_carrier(env().far())) << "step " << step;
+    actions.push_back(churn(port, step, gen));
+    ASSERT_TRUE(wait_carrier(env().dut()) && wait_carrier(env().far()))
+        << "no carrier after step " << step << ": " << actions.back();
     sleep_for(std::chrono::milliseconds(300));
+
+    const std::vector<std::uint64_t> now = progress(forward, reverse);
+    for (std::size_t i = 0; i < names.size(); i++) {
+      if (now[i] != last[i] && stalled_at[i] >= 0) {
+        std::printf("%s stalled for steps %d..%d, starting after: %s\n", names[i].c_str(),
+                    stalled_at[i], step, actions[stalled_at[i]].c_str());
+        stalled_at[i] = -1;
+      } else if (now[i] == last[i] && stalled_at[i] < 0) {
+        stalled_at[i] = step;
+      }
+    }
+    last = now;
   }
 
   env().restore();
   ASSERT_TRUE(env().settle());
-  const std::uint64_t mark = forward.bytes() + reverse.bytes();
+  const std::vector<std::uint64_t> mark = progress(forward, reverse);
   sleep_for(std::chrono::milliseconds(3000));
-  EXPECT_GT(forward.bytes() + reverse.bytes(), mark) << "traffic did not recover";
+  const std::vector<std::uint64_t> after = progress(forward, reverse);
+  for (std::size_t i = 0; i < names.size(); i++) {
+    const std::string since = stalled_at[i] >= 0
+                                  ? "stalled since step " + std::to_string(stalled_at[i]) +
+                                        ", right after: " + actions[stalled_at[i]]
+                                  : "was moving at the end of the churn";
+    EXPECT_GT(after[i], mark[i]) << names[i] << " did not recover after restore; " << since;
+  }
 
   const StreamResult forward_result = forward.stop();
   const StreamResult reverse_result = reverse.stop();

@@ -317,6 +317,12 @@ std::uint64_t BackgroundStream::bytes() const {
   return total;
 }
 
+std::vector<std::uint64_t> BackgroundStream::conn_bytes() const {
+  std::vector<std::uint64_t> bytes;
+  for (const std::unique_ptr<Conn>& conn : this->_conns) bytes.push_back(conn->received);
+  return bytes;
+}
+
 StreamResult BackgroundStream::stop() {
   StreamResult result;
   if (this->_stopped) return result;
