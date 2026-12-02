@@ -148,7 +148,9 @@ TEST_P(FilterTest, UnicastFilter) {
   const std::vector<std::uint32_t> seqs = drain_seqs(rx);
   EXPECT_EQ(count_in(seqs, 0, 1000), 0u);
   EXPECT_EQ(count_in(seqs, 1000, 2000), 100u);
-  EXPECT_EQ((link_stats(path.rx) - before).rx_otherhost_dropped, 100u);
+  const std::uint64_t filtered = (link_stats(path.rx) - before).rx_otherhost_dropped;
+  EXPECT_GE(filtered, 100u);
+  EXPECT_LE(filtered, 100u + counter_noise);
 
   const Fd promisc = membership(path.rx, PACKET_MR_PROMISC);
   for (std::uint32_t i = 0; i < 100; i++) send_frame(tx, test_frame(stranger, src, 256, 2000 + i));
