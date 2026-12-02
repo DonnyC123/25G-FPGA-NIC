@@ -452,6 +452,11 @@ static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 
 	for (int timeout = SGDMA_TIMEOUT; timeout && tx_new_completions(tx_ring) != posted; timeout--)
 		mdelay(1);
+
+	u32 done = tx_new_completions(tx_ring);
+	if (done != posted)
+		netdev_warn(tx_ring->net_dev, "tx %u drain stuck at %u of %u, status 0x%08x\n", tx_ring->queue, done,
+			    posted, read_register(&tx_ring->h2c_engine->regs->status));
 }
 
 static void tx_ring_down(struct xdma_tx_ring* tx_ring) {
