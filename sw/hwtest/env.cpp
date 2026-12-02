@@ -296,14 +296,47 @@ void TopologyEnv::link_neighbors() {
 
 bool TopologyEnv::settle() {
   for (Port* port : this->ports()) {
-    if (!wait_carrier(*port)) return false;
+    if (!wait_carrier(*port)) {
+      std::fprintf(stderr, "settle: no carrier on %s\n%s", port->name.c_str(),
+                   this->describe().c_str());
+      return false;
+    }
   }
   for (const Direction dir : {Direction::dut_to_far, Direction::far_to_dut}) {
     const Path path = this->path(dir);
-    if (!wait_until(std::chrono::milliseconds(10000), [&] { return frames_through(path, 8) == 8; }))
+    if (!wait_until(std::chrono::milliseconds(10000),
+                    [&] { return frames_through(path, 8) == 8; })) {
+      std::fprintf(stderr, "settle: frames %s -> %s not getting through\n%s", path.tx.name.c_str(),
+                   path.rx.name.c_str(), this->describe().c_str());
       return false;
+    }
   }
   return true;
+}
+
+std::string TopologyEnv::describe() {
+  std::string text;
+  for (Port* port : this->ports()) {
+    const LinkState state = link_state(*port);
+    const LinkStats& s = state.stats;
+    text += "  " + port->name + ": up " + std::to_string(state.up) + " carrier " +
+            std::to_string(state.carrier) + " mtu " + std::to_string(state.mtu) + " rx " +
+            std::to_string(s.rx_packets) + " tx " + std::to_string(s.tx_packets) + " missed " +
+            std::to_string(s.rx_missed_errors) + " rx_err " + std::to_string(s.rx_errors) +
+            " rx_drop " + std::to_string(s.rx_dropped) + " tx_drop " + std::to_string(s.tx_dropped);
+    if (port->eth_xdma) {
+      text += " queues " + std::to_string(get_channels(*port).combined);
+      if (this->_bar) {
+        std::array<char, 64> regs{};
+        std::snprintf(regs.data(), regs.size(), " rss_ctrl 0x%08x tx_chan 0x%08x",
+                      this->_bar->read(port->dev_port, nic_reg_rss_ctrl),
+                      this->_bar->read(port->dev_port, nic_reg_tx_chan));
+        text += regs.data();
+      }
+    }
+    text += "\n";
+  }
+  return text;
 }
 
 void TopologyEnv::capture_baseline(Port& port) {

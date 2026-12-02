@@ -97,8 +97,16 @@ TEST_F(StressTest, ReconfigureUnderTraffic) {
     last = now;
   }
 
+  for (std::size_t i = 0; i < names.size(); i++) {
+    if (stalled_at[i] >= 0)
+      std::printf("%s still stalled at the end, since step %d, starting after: %s\n",
+                  names[i].c_str(), stalled_at[i], actions[stalled_at[i]].c_str());
+  }
+  std::string recent;
+  for (std::size_t i = actions.size() > 5 ? actions.size() - 5 : 0; i < actions.size(); i++)
+    recent += "\n  step " + std::to_string(i) + ": " + actions[i];
   env().restore();
-  ASSERT_TRUE(env().settle());
+  ASSERT_TRUE(env().settle()) << "link dead after restore; last churn steps:" << recent;
   const std::vector<std::uint64_t> mark = progress(forward, reverse);
   sleep_for(std::chrono::milliseconds(3000));
   const std::vector<std::uint64_t> after = progress(forward, reverse);

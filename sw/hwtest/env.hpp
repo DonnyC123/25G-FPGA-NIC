@@ -85,6 +85,7 @@ class TopologyEnv : public testing::Environment {
   void restore();
   void link_neighbors();
   bool settle();
+  std::string describe();
 
  private:
   void check_module();
