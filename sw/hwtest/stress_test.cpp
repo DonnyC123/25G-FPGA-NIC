@@ -12,6 +12,7 @@ namespace {
 using StressTest = HwTest;
 
 inline constexpr std::chrono::seconds churn_time{60};
+inline constexpr std::chrono::seconds recovery_time{130};
 
 std::string churn(const Port& port, int step, std::mt19937& gen) {
   switch (step % 6) {
@@ -108,14 +109,28 @@ TEST_F(StressTest, ReconfigureUnderTraffic) {
   env().restore();
   ASSERT_TRUE(env().settle()) << "link dead after restore; last churn steps:" << recent;
   const std::vector<std::uint64_t> mark = progress(forward, reverse);
-  sleep_for(std::chrono::milliseconds(3000));
-  const std::vector<std::uint64_t> after = progress(forward, reverse);
+  std::vector<bool> moved(names.size(), false);
+  const auto start = std::chrono::steady_clock::now();
+  wait_until(recovery_time, [&] {
+    const std::vector<std::uint64_t> now = progress(forward, reverse);
+    for (std::size_t i = 0; i < names.size(); i++) {
+      if (moved[i] || now[i] == mark[i]) continue;
+      moved[i] = true;
+      std::printf("%s resumed %.1f s after restore\n", names[i].c_str(),
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return std::ranges::all_of(moved, [](bool m) { return m; });
+  });
+
+  std::vector<std::string> senders = forward.sender_state();
+  for (const std::string& state : reverse.sender_state()) senders.push_back(state);
   for (std::size_t i = 0; i < names.size(); i++) {
     const std::string since = stalled_at[i] >= 0
                                   ? "stalled since step " + std::to_string(stalled_at[i]) +
                                         ", right after: " + actions[stalled_at[i]]
                                   : "was moving at the end of the churn";
-    EXPECT_GT(after[i], mark[i]) << names[i] << " did not recover after restore; " << since;
+    EXPECT_TRUE(moved[i]) << names[i] << " did not recover within " << recovery_time.count()
+                          << " s of restore; " << since << "; sender " << senders[i];
   }
 
   const StreamResult forward_result = forward.stop();

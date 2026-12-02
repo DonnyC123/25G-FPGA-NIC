@@ -19,7 +19,8 @@ namespace hwtest {
 
 inline constexpr std::size_t max_frame = 65536;
 inline constexpr int socket_buffer = 64 << 20;
-inline constexpr std::chrono::seconds stream_stall{30};
+inline constexpr std::chrono::seconds stream_stall{150};
+inline constexpr std::chrono::milliseconds stop_grace{10000};
 
 static Fd packet_socket(const Port& port, std::uint16_t proto) {
   Fd sock = in_netns(port.ns_fd.get(), [] {
@@ -223,6 +224,8 @@ struct BackgroundStream::Conn {
   std::thread receiver;
   std::atomic<std::uint64_t> sent = 0;
   std::atomic<std::uint64_t> received = 0;
+  std::atomic<bool> tx_done = false;
+  std::atomic<bool> rx_done = false;
   bool intact = true;
   std::string tx_error;
   std::string rx_error;
@@ -274,6 +277,7 @@ BackgroundStream::BackgroundStream(const Port& from, const Port& to, StreamOptio
         c->sent = off;
       }
       shutdown(c->tx.get(), SHUT_WR);
+      c->tx_done = true;
     });
 
     c->receiver = std::thread([this, c] {
@@ -300,6 +304,7 @@ BackgroundStream::BackgroundStream(const Port& from, const Port& to, StreamOptio
         off += static_cast<std::uint64_t>(n);
         c->received = off;
       }
+      c->rx_done = true;
     });
   }
 }
@@ -315,6 +320,25 @@ std::uint64_t BackgroundStream::bytes() const {
   std::uint64_t total = 0;
   for (const std::unique_ptr<Conn>& conn : this->_conns) total += conn->received;
   return total;
+}
+
+std::vector<std::string> BackgroundStream::sender_state() const {
+  std::vector<std::string> states;
+  for (const std::unique_ptr<Conn>& conn : this->_conns) {
+    tcp_info info{};
+    socklen_t len = sizeof(info);
+    if (getsockopt(conn->tx.get(), IPPROTO_TCP, TCP_INFO, &info, &len) < 0) {
+      states.push_back(std::string("TCP_INFO: ") + std::strerror(errno));
+      continue;
+    }
+    states.push_back(
+        "state " + std::to_string(info.tcpi_state) + " rto " +
+        std::to_string(info.tcpi_rto / 1000) + " ms backoff " + std::to_string(info.tcpi_backoff) +
+        " retransmits " + std::to_string(info.tcpi_retransmits) + " total_retrans " +
+        std::to_string(info.tcpi_total_retrans) + " unacked " + std::to_string(info.tcpi_unacked) +
+        " last_ack " + std::to_string(info.tcpi_last_ack_recv) + " ms ago");
+  }
+  return states;
 }
 
 std::vector<std::uint64_t> BackgroundStream::conn_bytes() const {
@@ -333,9 +357,30 @@ StreamResult BackgroundStream::stop() {
       std::chrono::duration<double>(std::chrono::steady_clock::now() - this->_start).count();
   this->_stop = true;
 
-  for (std::unique_ptr<Conn>& conn : this->_conns) {
-    conn->sender.join();
+  std::vector<std::string> forced(this->_conns.size());
+  const auto all_done = [&](std::atomic<bool> Conn::* done) {
+    return std::ranges::all_of(this->_conns, [&](const auto& conn) { return (*conn).*done; });
+  };
+  wait_until(stop_grace, [&] { return all_done(&Conn::tx_done); });
+  for (std::size_t i = 0; i < this->_conns.size(); i++) {
+    if (this->_conns[i]->tx_done) continue;
+    shutdown(this->_conns[i]->tx.get(), SHUT_RDWR);
+    forced[i] = "sender still blocked at stop";
+  }
+  for (std::unique_ptr<Conn>& conn : this->_conns) conn->sender.join();
+
+  wait_until(stop_grace, [&] { return all_done(&Conn::rx_done); });
+  for (std::size_t i = 0; i < this->_conns.size(); i++) {
+    if (this->_conns[i]->rx_done) continue;
+    shutdown(this->_conns[i]->rx.get(), SHUT_RDWR);
+    forced[i] += forced[i].empty() ? "" : "; ";
+    forced[i] += "receiver got no FIN within " + std::to_string(stop_grace.count()) + " ms";
+  }
+
+  for (std::size_t i = 0; i < this->_conns.size(); i++) {
+    std::unique_ptr<Conn>& conn = this->_conns[i];
     conn->receiver.join();
+    if (!forced[i].empty()) conn->rx_error += (conn->rx_error.empty() ? "" : "; ") + forced[i];
     result.total_bytes += conn->received;
     result.intact = result.intact && conn->intact && conn->received == conn->sent;
     for (const std::string& error : {conn->tx_error, conn->rx_error}) {

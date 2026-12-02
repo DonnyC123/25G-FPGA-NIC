@@ -73,6 +73,7 @@ class BackgroundStream {
 
   std::uint64_t bytes() const;
   std::vector<std::uint64_t> conn_bytes() const;
+  std::vector<std::string> sender_state() const;
   StreamResult stop();
 
  private:
