@@ -137,7 +137,7 @@ def reset(cfg: Config) -> None:
         time.sleep(0.5)
 
 
-def run_demo(name: str, cfg: Config, args) -> bool:
+def run_demo(name: str, cfg: Config, args) -> tuple[bool, list[str]]:
     demo = next(d for d in DEMOS if d.name == name)
     ctx = Ctx(cfg, args)
     failure = ""
@@ -160,7 +160,17 @@ def run_demo(name: str, cfg: Config, args) -> bool:
         print(f" {YELLOW}{e}{RESET}")
     if not errors:
         print(f" {GREY}settings restored{RESET}")
-    return not failure
+    return not failure, ([failure] if failure else []) + ctx.headlines
+
+
+def recap(results: list[tuple[str, bool, list[str]]]) -> None:
+    print(f"\n{BOLD}{WHITE}══ Recap ══{RESET}")
+    for name, ok, lines in results:
+        mark = f"{GREEN}✔{RESET}" if ok else f"{RED}✖{RESET}"
+        print(f" {mark} {BOLD}{pad(name, 9)}{RESET} {lines[0] if lines else ''}")
+        for line in lines[1:]:
+            print(f"   {pad('', 9)} {line}")
+    print()
 
 
 def main() -> None:
@@ -173,6 +183,7 @@ def main() -> None:
     ap.add_argument("demo", choices=["list", "check", "setup", "reset", "all"] + names)
     ap.add_argument("--secs", type=float, default=0, help="seconds per phase (default: per demo)")
     ap.add_argument("--auto", action="store_true", help="don't wait for Enter between phases")
+    ap.add_argument("--quick", action="store_true", help="run straight through with 4 s phases (implies --auto)")
     ap.add_argument("--streams", type=int, default=2, help="iperf3 streams for linerate")
     ap.add_argument("--bidir", action="store_true", help="linerate: both directions at once")
     ap.add_argument("--tx-cpu", type=int, default=1, help="sender core")
@@ -188,6 +199,9 @@ def main() -> None:
     args = ap.parse_args()
     if args.demo == "ntuple" and args.flows == 12:
         args.flows = 6
+    if args.quick and args.demo != "dash":
+        args.auto = True
+        args.secs = args.secs or 4
 
     if args.demo == "list":
         print_list()
@@ -206,8 +220,11 @@ def main() -> None:
         sys.exit(0 if check(cfg) else 1)
 
     todo = ORDER if args.demo == "all" else [args.demo]
+    results = []
     for i, name in enumerate(todo):
-        if not run_demo(name, cfg, args) and args.demo == "all":
+        ok, lines = run_demo(name, cfg, args)
+        results.append((name, ok, lines))
+        if not ok and args.demo == "all":
             break
         if i + 1 < len(todo) and not args.auto:
             try:
@@ -215,6 +232,8 @@ def main() -> None:
             except (KeyboardInterrupt, EOFError):
                 print()
                 break
+    if len(todo) > 1:
+        recap(results)
 
 
 if __name__ == "__main__":

@@ -520,7 +520,7 @@ class Ctx:
 
     def wait(self, msg: str) -> None:
         if self.args.auto:
-            time.sleep(1.0)
+            time.sleep(0 if self.args.quick else 1.0)
             return
         self.screen.prompt(self.last_lines, msg)
 
@@ -532,7 +532,7 @@ class Ctx:
         self.last_lines = body
         if self.args.auto:
             self.screen.draw(body)
-            time.sleep(1.0)
+            time.sleep(0 if self.args.quick else 1.0)
         else:
             self.screen.prompt(body, "Press Enter to start")
 

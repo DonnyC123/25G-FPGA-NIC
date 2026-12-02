@@ -14,6 +14,7 @@ sudo python3 sw/demo/nicdemo.py setup      # build the netns topology if nic_set
 sudo python3 sw/demo/nicdemo.py reset      # stuck NIC: kill traffic, rmmod, PCI reset, insmod, setup, check
 sudo python3 sw/demo/nicdemo.py pause      # run one demo
 sudo python3 sw/demo/nicdemo.py all        # every demo in order, Enter between them
+sudo python3 sw/demo/nicdemo.py all --quick  # every demo back to back with 4 s phases, then a one-line recap each
 ```
 
 Each phase waits for Enter so you can talk over it; `--auto` runs straight through and `--secs N` sets
@@ -56,6 +57,7 @@ promisc, multicast groups).
 |---|---|---|
 | `--secs N` | per demo | all: seconds per phase |
 | `--auto` | off | all: no Enter between phases |
+| `--quick` | off | all: `--auto` with 4 s phases and no pauses (`--secs` still overrides) |
 | `--tx-cpu / --rx-cpu` | 1 / 3 | sender core / receiver core (the starved core in `pause`) |
 | `--hog nice\|rt\|none` | nice | `pause`: how to starve the RX core (`rt` if PAUSE-off shows no drops) |
 | `--udp` | off | `pause`: UDP blast instead of TCP |
