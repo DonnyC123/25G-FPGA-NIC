@@ -63,7 +63,7 @@ def check(cfg: Config) -> bool:
          "sudo python3 sw/demo/nicdemo.py setup")
     item(cfg.ips[0] in run(f"ip -4 addr show dev {p0}").stdout, f"{p0} has {cfg.ips[0]}")
     item(cfg.ips[1] in run(f"ip netns exec {ns} ip -4 addr show dev {p1}").stdout, f"{p1} has {cfg.ips[1]}")
-    item(run(f"ping -c 2 -W 1 {cfg.ips[1]}").returncode == 0, f"ping {cfg.ips[0]} → {cfg.ips[1]}",
+    item(run(f"ping -c 1 -w 10 {cfg.ips[1]}").returncode == 0, f"ping {cfg.ips[0]} → {cfg.ips[1]}",
          "check the cable / carrier; see the hw-test recovery steps")
     for p in range(2):
         item(bool(cfg.drivers[p]), f"p{p} {NAMES.get(cfg.ifs[p], cfg.ifs[p])} ({cfg.ifs[p]}) driver: {cfg.drivers[p] or 'not found'}",
