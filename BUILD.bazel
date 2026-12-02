@@ -1,4 +1,4 @@
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 
 string_flag(
     name = "sim",
@@ -19,5 +19,20 @@ config_setting(
 config_setting(
     name = "sim_verilator",
     flag_values = {":sim": "verilator"},
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
+    name = "waves",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "waves_verilator",
+    flag_values = {
+        ":sim": "verilator",
+        ":waves": "True",
+    },
     visibility = ["//visibility:public"],
 )

@@ -9,6 +9,12 @@ py_binary(
 )
 
 py_binary(
+    name = "waves",
+    srcs = ["waves.py"],
+    main = "waves.py",
+)
+
+py_binary(
     name = "pyright",
     srcs = ["pyright.py"],
     main = "pyright.py",

@@ -18,4 +18,10 @@ build:questa --//:sim=questa
 test:questa --test_env=SALT_LICENSE_SERVER
 test:questa --test_env=LM_LICENSE_FILE
 
+# `bazel test --config=waves <test>` builds Verilator models with FST tracing and leaves
+# test.outputs/dump.fst unzipped; `bazel run --config=waves //tools:waves -- <test>` opens it in Surfer.
+build:waves --//:waves
+test:waves --test_env=WAVES=1
+test:waves --nozip_undeclared_test_outputs
+
 test --test_env=COCOTB_RANDOM_SEED=0x5EED

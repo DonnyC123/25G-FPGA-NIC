@@ -1,4 +1,4 @@
-load("@rules_cocotb//cocotb:cocotb_test.bzl", "cocotb_test")
+load("//tools/cocotb:defs.bzl", "cocotb_test")
 
 cocotb_test(
     name = "handshake_cdc_test",

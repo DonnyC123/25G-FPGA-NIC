@@ -1,5 +1,5 @@
-load("@rules_cocotb//cocotb:cocotb_test.bzl", "cocotb_test")
 load("@rules_python//python:defs.bzl", "py_library")
+load("//tools/cocotb:defs.bzl", "cocotb_test")
 
 py_library(
     name = "alignment_finder_tb",

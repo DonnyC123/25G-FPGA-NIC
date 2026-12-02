@@ -1,6 +1,6 @@
-load("@rules_cocotb//cocotb:cocotb_test.bzl", "cocotb_test")
 load("@rules_python//python:defs.bzl", "py_library")
 load("@rules_verilog//verilog:defs.bzl", "verilog_library")
+load("//tools/cocotb:defs.bzl", "cocotb_test")
 
 verilog_library(
     name = "rx_queue_xbar_top",
