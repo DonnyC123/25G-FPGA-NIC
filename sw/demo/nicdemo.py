@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from core import Ctx, DemoError  # noqa: E402
+from demos import DEMOS  # noqa: E402
+from nicstat import Bar, Config  # noqa: E402
+from tui import BOLD, CYAN, GREEN, GREY, RED, RESET, WHITE, YELLOW, pad  # noqa: E402
+
+ORDER = ["linerate", "tso", "csum", "rss", "ntuple", "arfs", "pause", "filter", "vlan", "channels"]
+
+
+def print_list() -> None:
+    print(f"\n{BOLD}{WHITE}25G FPGA NIC demo features{RESET}\n")
+    for i, d in enumerate(DEMOS, 1):
+        print(f" {CYAN}{i:2d}. {pad(d.name, 9)}{RESET} {BOLD}{d.feature}{RESET}")
+        print(f"     {d.shows}")
+        print(f"     {GREY}visual: {d.visual}{RESET}")
+    print(f"\n Run one:  {BOLD}sudo python3 sw/demo/nicdemo.py <name>{RESET}   (all: run every demo in order)")
+    print(f" Before a demo:  {BOLD}sudo python3 sw/demo/nicdemo.py check{RESET}\n")
+
+
+def run(cmd: str) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True)
+
+
+def check(cfg: Config) -> bool:
+    ok = True
+    p0, p1 = cfg.ifs
+    ns = cfg.ns[1]
+
+    def item(good: bool, text: str, fix: str = "", warn: bool = False) -> None:
+        nonlocal ok
+        if good:
+            print(f"  {GREEN}✔{RESET} {text}")
+            return
+        mark = f"{YELLOW}!{RESET}" if warn else f"{RED}✖{RESET}"
+        print(f"  {mark} {text}" + (f"\n      {GREY}{fix}{RESET}" if fix else ""))
+        if not warn:
+            ok = False
+
+    print(f"\n{BOLD}Preflight{RESET}")
+    for tool in ("ip", "ethtool", "iperf3", "tcpdump", "taskset", "lspci"):
+        item(shutil.which(tool) is not None, f"{tool} installed", f"sudo apt install {tool}", warn=tool in ("tcpdump", "lspci"))
+    item(os.path.exists(f"/sys/class/net/{p0}"), f"{p0} in the root netns", "sudo python3 sw/demo/nicdemo.py setup")
+    item(os.path.exists(f"/run/netns/{ns}"), f"netns {ns} exists", "sudo python3 sw/demo/nicdemo.py setup")
+    item(run(f"ip netns exec {ns} test -e /sys/class/net/{p1}").returncode == 0, f"{p1} in netns {ns}",
+         "sudo python3 sw/demo/nicdemo.py setup")
+    item(cfg.ips[0] in run(f"ip -4 addr show dev {p0}").stdout, f"{p0} has {cfg.ips[0]}")
+    item(cfg.ips[1] in run(f"ip netns exec {ns} ip -4 addr show dev {p1}").stdout, f"{p1} has {cfg.ips[1]}")
+    item(run(f"ping -c 2 -W 1 {cfg.ips[1]}").returncode == 0, f"ping {cfg.ips[0]} → {cfg.ips[1]}",
+         "check the cable / carrier; see the hw-test recovery steps")
+    bar = Bar(cfg.pci)
+    if bar.error:
+        item(False, f"BAR0 of {cfg.pci} readable", bar.error)
+    else:
+        for p in range(2):
+            st = bar.status(p)
+            item(st != 0xFFFFFFFF and bool(st & 1), f"port{p} RX PCS locked (status {st:#x})",
+                 "0xffffffff means the FPGA was reprogrammed under the driver: rmmod, PCI reset, reload")
+    lnk = run(f"lspci -s {cfg.pci} -vv").stdout
+    m = re.search(r"LnkSta:\s+Speed ([\d.]+GT/s)[^,]*, Width (x\d+)", lnk)
+    if m:
+        item(m.group(1) == "8GT/s" and m.group(2) == "x8", f"PCIe link {m.group(1)} {m.group(2)}",
+             "Gen2 caps RX at ~20 Gb/s and causes drops: retrain the root port to Gen3 before benchmarking")
+    else:
+        item(False, "PCIe link status readable", "lspci -vv needs root", warn=True)
+    irqb = run("systemctl is-active irqbalance").stdout.strip()
+    item(irqb != "active", "irqbalance stopped", "sudo systemctl stop irqbalance (it moves the IRQs the steering demos pin)",
+         warn=True)
+    stale = run("pgrep -af '[i]perf3 -s -p 53'").stdout.strip()
+    item(not stale, "no leftover demo iperf3 servers", "sudo pkill -f '[i]perf3 -s -p 53'", warn=True)
+    print()
+    return ok
+
+
+def setup(cfg: Config) -> None:
+    p0, p1 = cfg.ifs
+    ns = cfg.ns[1]
+    cmds = []
+    if not os.path.exists(f"/run/netns/{ns}"):
+        cmds.append(f"ip netns add {ns}")
+    if os.path.exists(f"/sys/class/net/{p1}"):
+        cmds.append(f"ip link set dev {p1} netns {ns}")
+    cmds += [
+        f"ip -n {ns} link set lo up",
+        f"ip -n {ns} addr replace {cfg.ips[1]}/24 dev {p1}",
+        f"ip -n {ns} link set dev {p1} up",
+        f"ip addr replace {cfg.ips[0]}/24 dev {p0}",
+        f"ip link set dev {p0} up",
+    ]
+    for cmd in cmds:
+        print(f"{GREY}${RESET} {cmd}")
+        r = run(cmd)
+        if r.returncode:
+            print(f"  {RED}{r.stderr.strip()}{RESET}")
+    print(f"\n{GREY}iperf3 servers are started by each demo on ports 5310-5316.{RESET}")
+
+
+def run_demo(name: str, cfg: Config, args) -> bool:
+    demo = next(d for d in DEMOS if d.name == name)
+    ctx = Ctx(cfg, args)
+    failure = ""
+    try:
+        ctx.open()
+        demo.fn(ctx)
+    except KeyboardInterrupt:
+        failure = "interrupted"
+    except (DemoError, OSError, subprocess.SubprocessError) as e:
+        failure = str(e)
+    finally:
+        errors = ctx.close()
+    if not ctx.title:
+        ctx.title = demo.feature
+    for line in ctx.summary():
+        print(line)
+    if failure:
+        print(f" {RED}{demo.name}: {failure}{RESET}")
+    for e in errors:
+        print(f" {YELLOW}{e}{RESET}")
+    if not errors:
+        print(f" {GREY}settings restored{RESET}")
+    return not failure
+
+
+def main() -> None:
+    names = [d.name for d in DEMOS]
+    ap = argparse.ArgumentParser(
+        description="Visual feature demos for the 25G FPGA NIC",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="demos: " + ", ".join(names),
+    )
+    ap.add_argument("demo", choices=["list", "check", "setup", "all"] + names)
+    ap.add_argument("--secs", type=float, default=0, help="seconds per phase (default: per demo)")
+    ap.add_argument("--auto", action="store_true", help="don't wait for Enter between phases")
+    ap.add_argument("--streams", type=int, default=2, help="iperf3 streams for linerate")
+    ap.add_argument("--bidir", action="store_true", help="linerate: both directions at once")
+    ap.add_argument("--tx-cpu", type=int, default=1, help="sender core")
+    ap.add_argument("--rx-cpu", type=int, default=3, help="receiver core (and the starved core for pause)")
+    ap.add_argument("--hog", choices=["nice", "rt", "none"], default="nice", help="pause: how to starve the RX core")
+    ap.add_argument("--udp", action="store_true", help="pause: UDP blast instead of TCP")
+    ap.add_argument("--queues", type=int, default=3, help="rss/ntuple/arfs: RX queues on port 1")
+    ap.add_argument("--flows", type=int, default=12, help="rss/ntuple: TCP flows")
+    ap.add_argument("--flow-rate", type=float, default=200e6, help="rss/ntuple: bits/s per flow")
+    ap.add_argument("--rate", default="2G", help="arfs: iperf3 -b rate")
+    ap.add_argument("--pps", type=int, default=100000, help="filter: frames/s")
+    ap.add_argument("--vid", type=int, default=100, help="vlan: VLAN id")
+    args = ap.parse_args()
+    if args.demo == "ntuple" and args.flows == 12:
+        args.flows = 6
+
+    if args.demo == "list":
+        print_list()
+        return
+    if os.geteuid() != 0:
+        sys.exit("run with sudo: the demos program ethtool, IRQ affinity and read the NIC BAR")
+    cfg = Config()
+    if args.demo == "setup":
+        setup(cfg)
+        check(cfg)
+        return
+    if args.demo == "check":
+        sys.exit(0 if check(cfg) else 1)
+
+    todo = ORDER if args.demo == "all" else [args.demo]
+    for i, name in enumerate(todo):
+        if not run_demo(name, cfg, args) and args.demo == "all":
+            break
+        if i + 1 < len(todo) and not args.auto:
+            try:
+                input(f"{YELLOW}▶ Enter for the next demo ({todo[i + 1]}), Ctrl-C to stop{RESET} ")
+            except (KeyboardInterrupt, EOFError):
+                print()
+                break
+
+
+if __name__ == "__main__":
+    main()

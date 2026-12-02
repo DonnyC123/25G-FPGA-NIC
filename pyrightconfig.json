@@ -6,7 +6,8 @@
   ],
   "extraPaths": [
     ".",
-    "bazel-bin"
+    "bazel-bin",
+    "sw/demo"
   ],
   "include": [
     "."
