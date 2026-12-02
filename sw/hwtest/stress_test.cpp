@@ -1,5 +1,6 @@
 #include <linux/if_packet.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <random>
