@@ -274,6 +274,13 @@ void TopologyEnv::build_netns() {
   } catch (const std::exception& e) {
     this->_bar_error = e.what();
   }
+
+  if (!this->settle())
+    throw std::runtime_error(
+        "ports have carrier but frames do not pass, so the datapath is likely wedged; "
+        "recover with: ip netns del " +
+        std::string(dut_ns) + " " + far_ns + "; rmmod eth_xdma; echo 1 > /sys/bus/pci/devices/" +
+        this->_dut->pci + "/reset; bazel run //sw/driver:install");
 }
 
 void TopologyEnv::configure(Port& port) {
