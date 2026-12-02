@@ -105,6 +105,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_RETA_PER_WORD    (32 / NIC_RETA_ENTRY_BITS)
 #define NIC_RSS_KEY_LEN	     40
 #define LINK_POLL_PERIOD     HZ
+#define TX_STALL_TICKS	     2
 
 #define ETH_RX_HASH_NONE 0
 #define ETH_RX_HASH_L3	 1
@@ -260,6 +261,10 @@ struct xdma_tx_ring {
 	u32 pending_desc;
 	u32 credits_granted;
 
+	// The link timer's last look at driver_ci, to catch a TX path that stops taking frames
+	u32 stall_ci;
+	u32 stall_ticks;
+
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* h2c_engine;
 
@@ -359,6 +364,7 @@ int configure_tx(struct xdma_tx_ring* tx_ring);
 extern const struct net_device_ops netdev_ops;
 int eth_open(struct net_device* net_dev);
 int eth_close(struct net_device* net_dev);
+int eth_set_queues_live(struct net_device_priv* xndev, int count);
 void eth_datapath_reset(struct net_device_priv* xndev, bool assert);
 void eth_reset_task(struct work_struct* work);
 void eth_mac_write(struct net_device_priv* xndev);

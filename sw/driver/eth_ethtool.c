@@ -146,16 +146,11 @@ static int eth_set_channels(struct net_device* net_dev, struct ethtool_channels*
 		return 0;
 
 	if (running)
-		eth_close(net_dev);
+		return eth_set_queues_live(xndev, ch->combined_count);
 
 	int rv = eth_set_rx_queues(xndev, ch->combined_count);
 	if (!rv)
 		rv = eth_set_tx_queues(xndev, ch->combined_count);
-	if (running) {
-		int open_rv = eth_open(net_dev);
-		if (!rv)
-			rv = open_rv;
-	}
 	return rv;
 }
 

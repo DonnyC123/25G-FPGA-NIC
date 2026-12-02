@@ -452,6 +452,11 @@ void eth_datapath_reset(struct net_device_priv* xndev, bool assert) {
 	ioread32(xndev->regs + NIC_REG_RESET);
 }
 
+static void eth_rx_datapath_reset(struct net_device_priv* xndev, bool assert) {
+	iowrite32(assert ? NIC_RESET_RX : 0, xndev->regs + NIC_REG_RESET);
+	ioread32(xndev->regs + NIC_REG_RESET);
+}
+
 // Stopping the H2C engine mid-frame leaves it busy, so let the granted descriptors finish first
 static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 	u32 posted = ((tx_ring->driver_pi - tx_ring->driver_ci) & TX_RING_MASK) - tx_ring->pending_desc;
@@ -549,10 +554,33 @@ static void eth_link_update(struct net_device_priv* xndev) {
 		netif_carrier_off(net_dev);
 }
 
+// Too few frames to fill the ring never trip the watchdog, so a wedged TX path would stay dead
+static bool tx_ring_stalled(struct xdma_tx_ring* tx_ring) {
+	u32 pi = READ_ONCE(tx_ring->driver_pi);
+	u32 ci = READ_ONCE(tx_ring->driver_ci);
+
+	if (pi == ci || ci != tx_ring->stall_ci || tx_new_completions(tx_ring)) {
+		tx_ring->stall_ci = ci;
+		tx_ring->stall_ticks = 0;
+		return false;
+	}
+	return ++tx_ring->stall_ticks >= TX_STALL_TICKS;
+}
+
 static void eth_link_timer(struct timer_list* t) {
 	struct net_device_priv* xndev = from_timer(xndev, t, link_timer);
+	struct net_device* net_dev = xndev->net_dev;
 
 	eth_link_update(xndev);
+	for (int q = 0; netif_carrier_ok(net_dev) && q < xndev->num_tx_queues; q++) {
+		if (!tx_ring_stalled(xndev->tx_rings[q]))
+			continue;
+		netdev_warn(net_dev, "tx %u stalled with %u descriptors outstanding, resetting\n", q,
+			    (xndev->tx_rings[q]->driver_pi - xndev->tx_rings[q]->driver_ci) & TX_RING_MASK);
+		xndev->tx_rings[q]->stall_ticks = 0;
+		schedule_work(&xndev->reset_task);
+		break;
+	}
 	if (xndev->net_dev->features & NETIF_F_NTUPLE)
 		eth_flow_expire(xndev);
 	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
@@ -627,6 +655,105 @@ void eth_reset_task(struct work_struct* work) {
 			netdev_err(net_dev, "reset failed to reopen\n");
 	}
 	rtnl_unlock();
+}
+
+static void eth_tx_queue_remove(struct net_device_priv* xndev) {
+	struct netdev_queue* txq = netdev_get_tx_queue(xndev->net_dev, xndev->num_tx_queues - 1);
+	struct xdma_tx_ring* tx_ring = xndev->tx_rings[xndev->num_tx_queues - 1];
+	int q = xndev->num_tx_queues - 1;
+
+	napi_disable(&tx_ring->napi);
+	__netif_tx_lock_bh(txq);
+	netif_tx_stop_queue(txq);
+	__netif_tx_unlock_bh(txq);
+	netif_set_real_num_tx_queues(xndev->net_dev, q);
+
+	tx_ring_down(tx_ring);
+	// Let the stopped engine's last words leave the H2C stream before the arbiter drops the channel
+	usleep_range(100, 200);
+	xndev->num_tx_queues = q;
+	eth_tx_chans_write(xndev, true);
+
+	tx_ring_free(tx_ring);
+	xndev->tx_rings[q] = NULL;
+	xndev->epdev->free_tx_chans |= BIT(xndev->tx_chans[q]);
+}
+
+static int eth_tx_queue_add(struct net_device_priv* xndev) {
+	struct eth_pci_dev* epdev = xndev->epdev;
+	int q = xndev->num_tx_queues;
+
+	if (!epdev->free_tx_chans)
+		return -ENOSPC;
+
+	xndev->tx_chans[q] = __ffs(epdev->free_tx_chans);
+	int rv = tx_ring_init(xndev, q);
+	if (rv)
+		return rv;
+
+	rv = configure_tx(xndev->tx_rings[q]);
+	if (rv) {
+		tx_ring_free(xndev->tx_rings[q]);
+		xndev->tx_rings[q] = NULL;
+		return rv;
+	}
+
+	epdev->free_tx_chans &= ~BIT(xndev->tx_chans[q]);
+	xndev->num_tx_queues++;
+	eth_tx_chans_write(xndev, true);
+	rv = netif_set_real_num_tx_queues(xndev->net_dev, xndev->num_tx_queues);
+	netif_tx_start_queue(netdev_get_tx_queue(xndev->net_dev, q));
+	return rv;
+}
+
+// RX is rebuilt whole under its own reset, which flushes any frame the xbar holds for a removed channel
+static int eth_rx_queues_restart(struct net_device_priv* xndev, int count) {
+	eth_rx_quiesce(xndev);
+	eth_rx_datapath_reset(xndev, true);
+
+	eth_rx_rmap_free(xndev);
+	eth_flow_flush(xndev, false);
+	for (int q = 0; q < xndev->num_rx_queues; q++)
+		rx_ring_down(xndev->rx_rings[q]);
+
+	int rv = eth_set_rx_queues(xndev, count);
+
+	int rx = 0;
+	for (; rx < xndev->num_rx_queues; rx++) {
+		int up_rv = configure_rx(xndev->rx_rings[rx]);
+		if (up_rv) {
+			netdev_err(xndev->net_dev, "failed to configure rx ring %d\n", rx);
+			while (rx--)
+				rx_ring_down(xndev->rx_rings[rx]);
+			return up_rv;
+		}
+	}
+
+	if (eth_rx_rmap_init(xndev))
+		netdev_warn(xndev->net_dev, "no rx cpu rmap, aRFS is off\n");
+	eth_flow_restore(xndev);
+	eth_rx_datapath_reset(xndev, false);
+	eth_rx_chans_write(xndev, true);
+	return rv;
+}
+
+// Changes the queue count with the port up, so the link and the surviving H2C engines are left alone
+int eth_set_queues_live(struct net_device_priv* xndev, int count) {
+	int rv = 0;
+
+	timer_delete_sync(&xndev->link_timer);
+	while (xndev->num_tx_queues > count)
+		eth_tx_queue_remove(xndev);
+
+	if (count != xndev->num_rx_queues)
+		rv = eth_rx_queues_restart(xndev, count);
+
+	while (!rv && xndev->num_tx_queues < count)
+		rv = eth_tx_queue_add(xndev);
+
+	eth_irq_spread(xndev);
+	mod_timer(&xndev->link_timer, jiffies + LINK_POLL_PERIOD);
+	return rv;
 }
 
 static void eth_tx_timeout(struct net_device* net_dev, unsigned int txqueue) {
