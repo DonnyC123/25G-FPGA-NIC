@@ -121,6 +121,15 @@ int stop_tx_sgdma(struct xdma_tx_ring* tx_ring) {
 		return -EIO;
 	}
 
+	// Credits survive Run falling, so toggle credit mode to drop any left for the zeroed ring
+	struct xdma_dev* xdev = engine->xdev;
+	struct sgdma_common_regs* common =
+		(struct sgdma_common_regs*)(xdev->bar[xdev->config_bar_idx] + 0x6 * TARGET_SPACING);
+	u32 credit_bit = BIT(engine->channel);
+
+	write_register(credit_bit, &common->credit_mode_enable_w1c, 0);
+	write_register(credit_bit, &common->credit_mode_enable_w1s, 0);
+	read_register(&common->credit_mode_enable);
 	return 0;
 }
 

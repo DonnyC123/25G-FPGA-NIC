@@ -26,7 +26,6 @@ static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
 	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
-	// Clamp initial grant: desc_max can exceed the 10-bit credit field.
 	w = cpu_to_le32(min_t(u32, rx_ring->count, XDMA_CREDIT_MAX));
 	pr_info("rx_ring->count=%u, granting initial credits=%u\n", rx_ring->count, le32_to_cpu(w));
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (credits)\n", w, (void*)&sgdma->credits);
@@ -39,7 +38,6 @@ static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
 }
 
 void rx_xdma_desc_set(struct xdma_rx_ring* rx_ring, u32 idx, dma_addr_t dma, int len) {
-	// src_addr is the result writeback address for C2H, not a data source.
 	dma_addr_t wb_phys = rx_ring->hw_res_ring_phys + (dma_addr_t)idx * sizeof(*rx_ring->hw_res_ring_virt);
 	struct xdma_desc* desc = rx_ring->hw_desc_ring_virt + idx;
 	u32 next_idx = (idx + 1) % rx_ring->count;
