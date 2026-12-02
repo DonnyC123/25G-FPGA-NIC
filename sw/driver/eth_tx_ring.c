@@ -57,22 +57,9 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	if (w & ~(XDMA_STAT_BUSY | XDMA_STAT_DESC_COMPLETED))
 		netdev_warn(tx_ring->net_dev, "tx %u engine status was 0x%08x\n", tx_ring->queue, w);
 
-	// Credits survive Run falling and would send the engine into the empty ring, so toggle credit mode to drop them
-	struct xdma_dev* xdev = engine->xdev;
-	struct sgdma_common_regs* common =
-		(struct sgdma_common_regs*)(xdev->bar[xdev->config_bar_idx] + 0x6 * TARGET_SPACING);
-	u32 credit_bit = BIT(engine->channel);
-
 	w = read_register(&sgdma->credits);
 	if (w)
 		netdev_warn(tx_ring->net_dev, "tx %u engine had %u credits left\n", tx_ring->queue, w);
-	write_register(credit_bit, &common->credit_mode_enable_w1c, 0);
-	write_register(credit_bit, &common->credit_mode_enable_w1s, 0);
-	read_register(&common->credit_mode_enable);
-
-	w = read_register(&sgdma->credits);
-	if (w)
-		netdev_warn(tx_ring->net_dev, "tx %u engine still has %u credits after clear\n", tx_ring->queue, w);
 	return 0;
 }
 
