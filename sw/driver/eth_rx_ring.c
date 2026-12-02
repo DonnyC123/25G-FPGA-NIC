@@ -26,7 +26,7 @@ static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
 	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
-	w = cpu_to_le32(min_t(u32, rx_ring->count, XDMA_CREDIT_MAX));
+	w = cpu_to_le32(min_t(u32, rx_ring->driver_pi, XDMA_CREDIT_MAX));
 	pr_info("rx_ring->count=%u, granting initial credits=%u\n", rx_ring->count, le32_to_cpu(w));
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (credits)\n", w, (void*)&sgdma->credits);
 	write_register(w, &sgdma->credits, (unsigned long)&sgdma->credits - (unsigned long)sgdma);
@@ -239,7 +239,8 @@ static int alloc_rx_pages(struct xdma_rx_ring* rx_ring) {
 	if (!rx_ring->page_pool)
 		return -ENOMEM;
 
-	for (size_t buff_idx = 0; buff_idx < rx_ring->count; buff_idx++) {
+	// Refill keeps one slot empty to tell a full ring from an empty one, so start the same way
+	for (size_t buff_idx = 0; buff_idx < rx_ring->count - 1; buff_idx++) {
 		struct page* page = page_pool_alloc_pages(rx_ring->page_pool, GFP_KERNEL);
 		if (unlikely(!page)) {
 			pr_err("Failed to allocate page (idx=%zu)\n", buff_idx);
@@ -255,7 +256,7 @@ static int alloc_rx_pages(struct xdma_rx_ring* rx_ring) {
 	}
 
 	rx_ring->driver_ci = 0;
-	rx_ring->driver_pi = 0;
+	rx_ring->driver_pi = rx_ring->count - 1;
 	dma_wmb();
 
 	return 0;
