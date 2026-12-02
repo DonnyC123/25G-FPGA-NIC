@@ -79,7 +79,8 @@ module nic_top
   logic [NIC_PORTS-1:0]                                 port_tx_valid;
   logic [NIC_PORTS-1:0]                                 port_tx_ready;
   tx_chan_mask_t [NIC_PORTS-1:0]                        tx_lock;
-  tx_state_t [NIC_PORTS-1:0]                            tx_state;
+  tx_state_t [NIC_PORTS-1:0]                            tx_state_d;
+  tx_state_t [NIC_PORTS-1:0]                            tx_state_q;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -363,7 +364,7 @@ module nic_top
       .status_i        (status),
       .rx_counters_i   (rx_counters),
       .rx_busy_i       (rx_busy),
-      .tx_state_i      (tx_state),
+      .tx_state_i      (tx_state_q),
       .rss_key_o       (rss_key),
       .udp_ports_en_o  (udp_ports_en),
       .reta_o          (reta),
@@ -390,12 +391,16 @@ module nic_top
 
   always_comb begin
     for (int p = 0; p < NIC_PORTS; p++) begin
-      tx_state[p].port_ready = port_tx_ready[p];
-      tx_state[p].port_valid = port_tx_valid[p];
-      tx_state[p].h2c_ready  = h2c_ready;
-      tx_state[p].h2c_valid  = h2c_valid;
-      tx_state[p].lock       = tx_lock[p];
+      tx_state_d[p].port_ready = port_tx_ready[p];
+      tx_state_d[p].port_valid = port_tx_valid[p];
+      tx_state_d[p].h2c_ready  = h2c_ready;
+      tx_state_d[p].h2c_valid  = h2c_valid;
+      tx_state_d[p].lock       = tx_lock[p];
     end
+  end
+
+  always_ff @(posedge axi_aclk) begin
+    tx_state_q <= tx_state_d;
   end
 
   tx_queue_xbar #(
