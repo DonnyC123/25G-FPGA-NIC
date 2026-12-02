@@ -9,7 +9,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 		return -EINVAL;
 	}
 
-	// Wire descriptors as a circular ring with no adjacent fetch, so the engine never reads past its credits
+	// Wire descriptors as a circular ring (no magic yet; credit mode gates fetch)
 	for (u32 i = 0; i < TX_RING_SIZE; i++) {
 		u32 next_idx = (i + 1) & TX_RING_MASK;
 		dma_addr_t next_phys =
@@ -17,7 +17,8 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 
 		tx_ring->hw_desc_ring_virt[i].next_lo = cpu_to_le32(PCI_DMA_L(next_phys));
 		tx_ring->hw_desc_ring_virt[i].next_hi = cpu_to_le32(PCI_DMA_H(next_phys));
-		tx_ring->hw_desc_ring_virt[i].control = 0;
+		u32 adj = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, TX_RING_SIZE, next_idx);
+		tx_ring->hw_desc_ring_virt[i].control = cpu_to_le32(adj << XDMA_DESC_ADJ_SHIFT);
 	}
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
@@ -44,13 +45,29 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_hi)\n", w, (void*)&sgdma->first_desc_hi);
 	write_register(w, &sgdma->first_desc_hi, (unsigned long)&sgdma->first_desc_hi - (unsigned long)sgdma);
 
-	write_register(0, &sgdma->first_desc_adjacent,
+	// Let the engine fetch a block of adjacent descriptors per read
+	w = eth_desc_next_adj(tx_ring->hw_desc_ring_phys, TX_RING_SIZE, 0);
+	dbg_tfr("iowrite32(0x%08x to 0x%p) (first_desc_adjacent)\n", w, (void*)&sgdma->first_desc_adjacent);
+	write_register(w, &sgdma->first_desc_adjacent,
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
 	// Error bits are sticky and keep the engine from running again until read-cleared
 	w = read_register(&engine->regs->status_rc);
 	if (w & ~(XDMA_STAT_BUSY | XDMA_STAT_DESC_COMPLETED))
 		netdev_warn(tx_ring->net_dev, "tx %u engine status was 0x%08x\n", tx_ring->queue, w);
+
+	// Credits survive Run falling and would send the engine into the empty ring, so toggle credit mode to drop them
+	struct xdma_dev* xdev = engine->xdev;
+	struct sgdma_common_regs* common =
+		(struct sgdma_common_regs*)(xdev->bar[xdev->config_bar_idx] + 0x6 * TARGET_SPACING);
+	u32 credit_bit = BIT(engine->channel);
+
+	w = read_register(&sgdma->credits);
+	if (w)
+		netdev_warn(tx_ring->net_dev, "tx %u engine had %u credits left\n", tx_ring->queue, w);
+	write_register(credit_bit, &common->credit_mode_enable_w1c, 0);
+	write_register(credit_bit, &common->credit_mode_enable_w1s, 0);
+	read_register(&common->credit_mode_enable);
 	return 0;
 }
 
@@ -116,16 +133,6 @@ int stop_tx_sgdma(struct xdma_tx_ring* tx_ring) {
 		pr_err("failed to stop H2C engine. status=0x%08x\n", w);
 		return -EIO;
 	}
-
-	// Credits survive Run falling, so toggle credit mode to drop any left for the zeroed ring
-	struct xdma_dev* xdev = engine->xdev;
-	struct sgdma_common_regs* common =
-		(struct sgdma_common_regs*)(xdev->bar[xdev->config_bar_idx] + 0x6 * TARGET_SPACING);
-	u32 credit_bit = BIT(engine->channel);
-
-	write_register(credit_bit, &common->credit_mode_enable_w1c, 0);
-	write_register(credit_bit, &common->credit_mode_enable_w1s, 0);
-	read_register(&common->credit_mode_enable);
 	return 0;
 }
 
