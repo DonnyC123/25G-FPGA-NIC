@@ -466,7 +466,6 @@ static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 }
 
 static void tx_ring_down(struct xdma_tx_ring* tx_ring) {
-	napi_disable(&tx_ring->napi);
 	tx_ring_drain(tx_ring);
 	stop_tx_sgdma(tx_ring);
 	irq_update_affinity_hint(tx_ring->h2c_engine->msix_irq_line, NULL);
@@ -522,8 +521,10 @@ static int eth_up(struct net_device_priv* xndev) {
 	return 0;
 
 err:
-	while (tx--)
+	while (tx--) {
+		napi_disable(&xndev->tx_rings[tx]->napi);
 		tx_ring_down(xndev->tx_rings[tx]);
+	}
 	while (rx--)
 		rx_ring_down(xndev->rx_rings[rx]);
 	return rv;
@@ -588,6 +589,9 @@ int eth_close(struct net_device* net_dev) {
 
 	timer_delete_sync(&xndev->link_timer);
 	netif_carrier_off(net_dev);
+	// TX NAPI wakes stopped queues as it cleans, which would restart xmit mid-teardown
+	for (int q = 0; q < xndev->num_tx_queues; q++)
+		napi_disable(&xndev->tx_rings[q]->napi);
 	netif_tx_disable(net_dev);
 
 	eth_rx_quiesce(xndev);
