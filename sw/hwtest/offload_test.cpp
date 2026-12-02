@@ -131,8 +131,10 @@ TEST_P(RxChecksumTest, BadChecksumsCounted) {
   const bool udp = proto == ip_proto_udp;
   const Fd sock = udp ? udp_socket(path.rx, ip_v6) : Fd();
   const std::uint16_t dport = udp ? local_port(sock) : 9;
-  const std::string errors_key =
-      udp ? (ip_v6 ? "Udp6InCsumErrors" : "Udp.InCsumErrors") : "Tcp.InCsumErrors";
+  const auto csum_errors = [&](const std::map<std::string, std::uint64_t>& counters) {
+    if (!udp) return counters.at("Tcp.InCsumErrors");
+    return counters.at("Udp.InCsumErrors") + (ip_v6 ? counters.at("Udp6InCsumErrors") : 0);
+  };
   const std::string good_key = udp ? (ip_v6 ? "Udp6InDatagrams" : "Udp.InDatagrams") : "Tcp.InSegs";
 
   const std::vector<std::size_t> lens = {0,  1,  2,  3,  5,   6,   17,   18,
@@ -161,9 +163,9 @@ TEST_P(RxChecksumTest, BadChecksumsCounted) {
   EXPECT_FALSE(udp && udp_recv(sock, std::chrono::milliseconds(200))) << "bad datagram delivered";
 
   wait_until(std::chrono::milliseconds(2000),
-             [&] { return snmp(path.rx).at(errors_key) - before.at(errors_key) >= lens.size(); });
+             [&] { return csum_errors(snmp(path.rx)) - csum_errors(before) >= lens.size(); });
   const std::map<std::string, std::uint64_t> after = snmp(path.rx);
-  EXPECT_EQ(after.at(errors_key) - before.at(errors_key), lens.size());
+  EXPECT_EQ(csum_errors(after) - csum_errors(before), lens.size());
   EXPECT_GE(after.at(good_key) - before.at(good_key), lens.size());
   EXPECT_EQ((link_stats(path.rx) - link_before).rx_errors, 0u);
 }
