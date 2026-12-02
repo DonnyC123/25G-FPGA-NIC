@@ -258,6 +258,7 @@ struct xdma_tx_ring {
 
 	// Descriptors filled but not yet granted to the engine as credits
 	u32 pending_desc;
+	u32 credits_granted;
 
 	// Handle to the XDMA engine for this ring.
 	struct xdma_engine* h2c_engine;

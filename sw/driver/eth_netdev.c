@@ -354,6 +354,7 @@ static void tx_kick(struct xdma_tx_ring* tx_ring) {
 	struct engine_sgdma_regs* sgdma = tx_ring->h2c_engine->sgdma_regs;
 	write_register(cpu_to_le32(tx_ring->pending_desc), &sgdma->credits,
 		       (unsigned long)&sgdma->credits - (unsigned long)sgdma);
+	tx_ring->credits_granted += tx_ring->pending_desc;
 	tx_ring->pending_desc = 0;
 }
 
@@ -453,10 +454,15 @@ static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 	for (int timeout = SGDMA_TIMEOUT; timeout && tx_new_completions(tx_ring) != posted; timeout--)
 		mdelay(1);
 
+	struct xdma_engine* engine = tx_ring->h2c_engine;
 	u32 done = tx_new_completions(tx_ring);
-	if (done != posted)
-		netdev_warn(tx_ring->net_dev, "tx %u drain stuck at %u of %u, status 0x%08x\n", tx_ring->queue, done,
-			    posted, read_register(&tx_ring->h2c_engine->regs->status));
+	u32 credits = read_register(&engine->sgdma_regs->credits);
+	if (done != posted || credits)
+		netdev_warn(tx_ring->net_dev,
+			    "tx %u drain at %u of %u, granted %u, hw done %u, credits %u, status 0x%08x\n",
+			    tx_ring->queue, done, posted, tx_ring->credits_granted,
+			    read_register(&engine->regs->completed_desc_count), credits,
+			    read_register(&engine->regs->status));
 }
 
 static void tx_ring_down(struct xdma_tx_ring* tx_ring) {

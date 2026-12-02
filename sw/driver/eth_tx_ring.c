@@ -22,6 +22,7 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	}
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
+	tx_ring->credits_granted = 0;
 
 	// The hw count resets to 0 when Run rises, so the writeback must match
 	tx_ring->hw_wb_compl_virt->completed_desc_count = 0;
@@ -68,6 +69,10 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	write_register(credit_bit, &common->credit_mode_enable_w1c, 0);
 	write_register(credit_bit, &common->credit_mode_enable_w1s, 0);
 	read_register(&common->credit_mode_enable);
+
+	w = read_register(&sgdma->credits);
+	if (w)
+		netdev_warn(tx_ring->net_dev, "tx %u engine still has %u credits after clear\n", tx_ring->queue, w);
 	return 0;
 }
 
