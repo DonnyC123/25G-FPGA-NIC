@@ -37,6 +37,7 @@ module tx_queue_xbar_top
       .ready_o    (ready),
       .chan_mask_i({chan_mask_1_i, chan_mask_0_i}),
       .busy_o     (busy_o),
+      .lock_o     (),
       .data_o     (data),
       .mask_o     (mask),
       .last_o     (last),

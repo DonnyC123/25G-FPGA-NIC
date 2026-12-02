@@ -78,6 +78,8 @@ module nic_top
   logic [NIC_PORTS-1:0]                                 port_tx_last;
   logic [NIC_PORTS-1:0]                                 port_tx_valid;
   logic [NIC_PORTS-1:0]                                 port_tx_ready;
+  tx_chan_mask_t [NIC_PORTS-1:0]                        tx_lock;
+  tx_state_t [NIC_PORTS-1:0]                            tx_state;
 
   logic [NIC_PORTS-1:0][AXI_DATA_W-1:0]                 port_rx_data;
   logic [NIC_PORTS-1:0][AXI_MASK_W-1:0]                 port_rx_mask;
@@ -361,6 +363,7 @@ module nic_top
       .status_i        (status),
       .rx_counters_i   (rx_counters),
       .rx_busy_i       (rx_busy),
+      .tx_state_i      (tx_state),
       .rss_key_o       (rss_key),
       .udp_ports_en_o  (udp_ports_en),
       .reta_o          (reta),
@@ -385,6 +388,16 @@ module nic_top
     end
   end
 
+  always_comb begin
+    for (int p = 0; p < NIC_PORTS; p++) begin
+      tx_state[p].port_ready = port_tx_ready[p];
+      tx_state[p].port_valid = port_tx_valid[p];
+      tx_state[p].h2c_ready  = h2c_ready;
+      tx_state[p].h2c_valid  = h2c_valid;
+      tx_state[p].lock       = tx_lock[p];
+    end
+  end
+
   tx_queue_xbar #(
       .DATA_W(AXI_DATA_W)
   ) tx_queue_xbar_inst (
@@ -397,6 +410,7 @@ module nic_top
       .ready_o    (h2c_ready),
       .chan_mask_i(tx_chan_mask),
       .busy_o     (),
+      .lock_o     (tx_lock),
       .data_o     (port_tx_data),
       .mask_o     (port_tx_mask),
       .last_o     (port_tx_last),

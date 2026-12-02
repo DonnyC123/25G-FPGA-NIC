@@ -45,6 +45,7 @@ package nic_regs_pkg;
   localparam int REG_FILTER_OFF         = REG_MC_HASH_OFF + MC_HASH_WORDS * NIC_REGS_WORD_BYTES;
   localparam int REG_PAUSE_OFF          = REG_FILTER_OFF + NIC_REGS_WORD_BYTES;
   localparam int REG_VLAN_OFF           = REG_PAUSE_OFF + NIC_REGS_WORD_BYTES;
+  localparam int REG_TX_STATE_OFF       = 'h068;
   localparam int REG_STATUS_OFF         = 'h080;
   localparam int REG_RX_COUNTERS_OFF    = REG_STATUS_OFF + NIC_REGS_WORD_BYTES;
   localparam int RX_COUNTERS_WORDS      = 7;
@@ -74,6 +75,14 @@ package nic_regs_pkg;
 
   typedef logic [NIC_RX_CHANNELS-1:0] rx_chan_mask_t;
   typedef logic [NIC_TX_CHANNELS-1:0] tx_chan_mask_t;
+
+  typedef struct packed {
+    logic          port_ready;
+    logic          port_valid;
+    tx_chan_mask_t h2c_ready;
+    tx_chan_mask_t h2c_valid;
+    tx_chan_mask_t lock;
+  } tx_state_t;
 
   typedef union packed {
     rx_cfg_regs_t  regs;

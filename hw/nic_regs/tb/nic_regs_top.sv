@@ -80,6 +80,7 @@ module nic_regs_top
       .status_i        ('0),
       .rx_counters_i   ('0),
       .rx_busy_i       (rx_busy_i),
+      .tx_state_i      ('0),
       .rss_key_o       (rss_key),
       .udp_ports_en_o  (udp_ports_en),
       .reta_o          (reta),

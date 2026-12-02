@@ -13,6 +13,7 @@ module nic_regs
   input  nic_status_t       [NIC_PORTS-1:0]                                 status_i,
   input  rx_counters_t      [NIC_PORTS-1:0]                                 rx_counters_i,
   input  logic              [NIC_PORTS-1:0]                                 rx_busy_i,
+  input  tx_state_t         [NIC_PORTS-1:0]                                 tx_state_i,
   output logic              [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key_o,
   output logic              [NIC_PORTS-1:0]                                 udp_ports_en_o,
   output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o,
@@ -38,7 +39,8 @@ module nic_regs
   localparam logic [NIC_REGS_IDX_W-1:0] STATUS_IDX   = NIC_REGS_IDX_W'(REG_STATUS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] COUNTERS_IDX = NIC_REGS_IDX_W'(REG_RX_COUNTERS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] BUSY_IDX     = NIC_REGS_IDX_W'(REG_RX_BUSY_OFF / NIC_REGS_WORD_BYTES);
-  localparam logic [NIC_REGS_IDX_W-1:0] TUPLE_IDX    = NIC_REGS_IDX_W'(REG_FLOW_TUPLE_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] TX_STATE_IDX = NIC_REGS_IDX_W'(REG_TX_STATE_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] TUPLE_IDX    =NIC_REGS_IDX_W'(REG_FLOW_TUPLE_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] CMD_IDX      = NIC_REGS_IDX_W'(REG_FLOW_CMD_OFF / NIC_REGS_WORD_BYTES);
 
   localparam logic [1:0]                RESP_OKAY   = 2'b00;
@@ -199,6 +201,9 @@ module nic_regs
     end
     if (rd_port_ok && rd_idx == BUSY_IDX) begin
       rd_data = NIC_REGS_DATA_W'(rx_busy_i[rd_port]);
+    end
+    if (rd_port_ok && rd_idx == TX_STATE_IDX) begin
+      rd_data = NIC_REGS_DATA_W'(tx_state_i[rd_port]);
     end
     if (rd_tuple) begin
       rd_data = tuple_q[rd_port][rd_tuple_slot[TUPLE_SLOT_W-1:0]];

@@ -14,6 +14,7 @@ module tx_queue_xbar
   output tx_chan_mask_t                                           ready_o,
   input  tx_chan_mask_t [NIC_PORTS-1:0]                           chan_mask_i,
   output logic          [NIC_PORTS-1:0]                           busy_o,
+  output tx_chan_mask_t [NIC_PORTS-1:0]                           lock_o,
 
   output logic          [NIC_PORTS-1:0][DATA_W-1:0]               data_o,
   output logic          [NIC_PORTS-1:0][MASK_W-1:0]               mask_o,
@@ -33,6 +34,7 @@ module tx_queue_xbar
     for (int p = 0; p < NIC_PORTS; p++) begin
       busy_all  = busy_all | busy[p];
       busy_o[p] = busy[p] != '0;
+      lock_o[p] = busy[p];
     end
 
     claimed = '0;
