@@ -110,8 +110,8 @@ std::vector<std::uint32_t> drain_seqs(const Fd& sock, std::chrono::milliseconds 
   return seqs;
 }
 
-std::vector<Bytes> exchange(const Path& path, const std::vector<Bytes>& frames,
-                            std::chrono::milliseconds timeout) {
+std::vector<Bytes> transfer_frames(const Path& path, const std::vector<Bytes>& frames,
+                                   std::chrono::milliseconds timeout) {
   const Fd rx = rx_socket(path.rx, test_ether_type);
   const Fd tx = tx_socket(path.tx);
 
@@ -139,7 +139,7 @@ std::size_t frames_through(const Path& path, std::size_t count, std::size_t len)
   for (std::uint32_t seq = 0; seq < count; seq++) frames.push_back(test_frame(dst, src, len, seq));
 
   std::size_t intact = 0;
-  for (const Bytes& got : exchange(path, frames)) {
+  for (const Bytes& got : transfer_frames(path, frames)) {
     const std::optional<std::uint32_t> seq = test_frame_seq(got);
     if (seq && *seq < count && got == frames[*seq]) intact++;
   }

@@ -25,7 +25,7 @@ void expect_delivered(const Path& path, const std::vector<std::size_t>& sizes) {
   for (std::size_t i = 0; i < sizes.size(); i++)
     sent.push_back(test_frame(dst, src, sizes[i], static_cast<std::uint32_t>(i)));
 
-  const std::vector<Bytes> got = exchange(path, sent);
+  const std::vector<Bytes> got = transfer_frames(path, sent);
   ASSERT_EQ(got.size(), sent.size());
   for (std::size_t i = 0; i < got.size(); i++) {
     const std::optional<std::uint32_t> seq = test_frame_seq(got[i]);
@@ -226,8 +226,9 @@ TEST_P(FilterTest, OversizeFrameDropped) {
   }
 
   EXPECT_EQ(normal, 20u) << "ring stuck after oversize frames";
-  if (oversize < 20)
+  if (oversize < 20) {
     EXPECT_GT((link_stats(path.rx) - before).rx_errors, 0u) << "oversize frames lost uncounted";
+  }
 }
 
 TEST_P(LineRateTest, PktgenAccounted) {

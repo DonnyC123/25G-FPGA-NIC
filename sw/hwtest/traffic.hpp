@@ -31,8 +31,9 @@ std::uint64_t socket_drops(const Fd& sock);
 std::vector<std::uint32_t> drain_seqs(
     const Fd& sock, std::chrono::milliseconds quiet = std::chrono::milliseconds(500));
 
-std::vector<Bytes> exchange(const Path& path, const std::vector<Bytes>& frames,
-                            std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+std::vector<Bytes> transfer_frames(
+    const Path& path, const std::vector<Bytes>& frames,
+    std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
 std::size_t frames_through(const Path& path, std::size_t count = 32, std::size_t len = 512);
 MacAddr port_mac(const Port& port);
 

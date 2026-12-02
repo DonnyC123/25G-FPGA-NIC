@@ -448,7 +448,9 @@ void HwTest::TearDown() {
     if (!stable) continue;
     EXPECT_EQ(delta.rx_crc_errors, 0u) << port.name;
     EXPECT_EQ(delta.rx_frame_errors, 0u) << port.name;
-    if (!this->_allow_missed) EXPECT_EQ(delta.rx_missed_errors, 0u) << port.name;
+    if (!this->_allow_missed) {
+      EXPECT_EQ(delta.rx_missed_errors, 0u) << port.name;
+    }
   }
 
   std::vector<std::string> names;

@@ -28,7 +28,7 @@ LinkStats operator-(const LinkStats& a, const LinkStats& b) {
   for (std::size_t i = 0; i < link_stats_count; i++) x[i] -= y[i];
 
   LinkStats delta;
-  std::memcpy(&delta, x.data(), sizeof(delta));
+  std::memcpy(static_cast<void*>(&delta), x.data(), sizeof(delta));
   return delta;
 }
 
@@ -136,7 +136,8 @@ LinkState link_state(const Port& port) {
         else if (rta->rta_type == IFLA_ADDRESS && data_len == state.mac.size())
           std::memcpy(state.mac.data(), data, state.mac.size());
         else if (rta->rta_type == IFLA_STATS64)
-          std::memcpy(&state.stats, data, std::min(data_len, sizeof(state.stats)));
+          std::memcpy(static_cast<void*>(&state.stats), data,
+                      std::min(data_len, sizeof(state.stats)));
       }
       return state;
     }
