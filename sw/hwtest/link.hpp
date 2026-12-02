@@ -76,6 +76,8 @@ struct Port {
 inline constexpr std::uint32_t default_mtu = 1500;
 inline constexpr std::uint32_t jumbo_mtu = 9000;
 inline constexpr std::uint32_t rule_loc_any = 0xFFFFFFFF;
+inline constexpr std::uint8_t rss_hash_top = 1 << 0;
+inline constexpr std::uint8_t rss_hash_xor = 1 << 1;
 inline constexpr std::chrono::milliseconds carrier_timeout{15000};
 
 void port_open(Port& port);

@@ -1,4 +1,3 @@
-#include <linux/ethtool.h>
 #include <linux/if_packet.h>
 
 #include <bit>
@@ -153,10 +152,10 @@ TEST_P(ControlTest, RssReadbackAndHw) {
   const Rss rss = get_rss(port);
   EXPECT_EQ(rss.reta, reta);
   EXPECT_EQ(rss.key, key);
-  EXPECT_EQ(rss.hfunc, ETH_RSS_HASH_TOP);
+  EXPECT_EQ(rss.hfunc, rss_hash_top);
   expect_bar_rss(port, rss);
 
-  EXPECT_EQ(set_rss(port, {}, {}, ETH_RSS_HASH_XOR), EOPNOTSUPP);
+  EXPECT_EQ(set_rss(port, {}, {}, rss_hash_xor), EOPNOTSUPP);
   EXPECT_EQ(set_rss(port, std::vector<std::uint32_t>(rss_reta_size, n), {}), EINVAL);
 
   ASSERT_EQ(reset_rss(port), 0);
