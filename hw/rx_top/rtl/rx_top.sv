@@ -62,19 +62,25 @@ module rx_top
   axi_stream_if #(.DATA_W(m_axi.DATA_W)) fifo_axi ();
 
   rx_eth_stream_t          pcs_stream;
+  rx_eth_stream_t          pcs_stream_q;
   rx_eth_stream_t          fifo_stream;
 
   logic                    frame_end;
   logic                    crc_drop;
+  logic                    crc_drop_q;
 
   logic                    pcs_end;
   logic [WORDS_W-1:0]      words_d;
   logic [WORDS_W-1:0]      words_q;
   logic                    undersize;
+  logic                    undersize_q;
   logic                    filter_drop;
+  logic                    filter_drop_q;
 
   logic                      pause_frame;
+  logic                      pause_frame_q;
   logic [PAUSE_QUANTA_W-1:0] pause_quanta;
+  logic [PAUSE_QUANTA_W-1:0] pause_quanta_q;
   logic                      pause_good;
   logic [USED_W-1:0]         fifo_used;
 
@@ -201,6 +207,17 @@ module rx_top
     end
   end
 
+  data_pipeline #(
+      .DATA_W    ($bits({pcs_stream, crc_drop, undersize, filter_drop, pause_frame, pause_quanta})),
+      .PIPE_DEPTH(1),
+      .RST_EN    (1)
+  ) drop_pipeline_inst (
+      .clk   (eth_clk),
+      .rst   (eth_rst),
+      .data_i({pcs_stream, crc_drop, undersize, filter_drop, pause_frame, pause_quanta}),
+      .data_o({pcs_stream_q, crc_drop_q, undersize_q, filter_drop_q, pause_frame_q, pause_quanta_q})
+  );
+
   pause_ctrl #(
       .FIFO_DEPTH(FIFO_DEPTH)
   ) pause_ctrl_inst (
@@ -208,7 +225,7 @@ module rx_top
       .rst          (eth_rst),
       .cfg_i        (pause_cfg_i),
       .rx_pause_i   (pause_good),
-      .rx_quanta_i  (pause_quanta),
+      .rx_quanta_i  (pause_quanta_q),
       .paused_o     (paused_o),
       .fifo_used_i  (fifo_used),
       .send_valid_o (pause_valid_o),
@@ -225,13 +242,13 @@ module rx_top
   end
 
   always_comb begin
-    frame_end = pcs_end || pcs_stream.drop;
+    frame_end = (pcs_stream_q.valid && pcs_stream_q.last) || pcs_stream_q.drop;
     discard_d = !frame_end && (discard_q || fifo_cancel);
   end
 
   always_comb begin
-    fifo_stream      = pcs_stream;
-    fifo_stream.drop = pcs_stream.drop || crc_drop || undersize || filter_drop || pause_frame;
+    fifo_stream      = pcs_stream_q;
+    fifo_stream.drop = pcs_stream_q.drop || crc_drop_q || undersize_q || filter_drop_q || pause_frame_q;
     if (discard_q) begin
       fifo_stream.valid = 1'b0;
     end
@@ -239,11 +256,11 @@ module rx_top
 
   always_comb begin
     overflow_drop   = fifo_cancel && !fifo_stream.drop;
-    pcs_error       = pcs_stream.drop && !discard_q;
-    undersize_error = undersize && !pcs_stream.drop && !discard_q;
-    crc_error       = crc_drop && !undersize && !pcs_stream.drop && !discard_q;
-    pause_good      = pause_frame && !crc_drop && !undersize && !pcs_stream.drop;
-    filter_error    = filter_drop && !pause_frame && !crc_drop && !undersize && !pcs_stream.drop && !discard_q;
+    pcs_error       = pcs_stream_q.drop && !discard_q;
+    undersize_error = undersize_q && !pcs_stream_q.drop && !discard_q;
+    crc_error       = crc_drop_q && !undersize_q && !pcs_stream_q.drop && !discard_q;
+    pause_good      = pause_frame_q && !crc_drop_q && !undersize_q && !pcs_stream_q.drop;
+    filter_error    = filter_drop_q && !pause_frame_q && !crc_drop_q && !undersize_q && !pcs_stream_q.drop && !discard_q;
   end
 
   always_comb begin
@@ -314,7 +331,7 @@ module rx_top
 
   rx_fifo_ctrl #(
       .FIFO_DEPTH(FIFO_DEPTH),
-      .META_DELAY(RX_RSS_LATENCY)
+      .META_DELAY(RX_RSS_LATENCY - 1)
   ) rx_fifo_ctrl_inst (
       .s_clk       (eth_clk),
       .s_rst       (eth_rst),
