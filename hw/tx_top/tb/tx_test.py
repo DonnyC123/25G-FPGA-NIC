@@ -1,8 +1,10 @@
 import random
+from dataclasses import replace
 from enum import Enum, auto
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
+from hw.common.pkg.parser_pkg import ETH_TYPE_OFF, ETHERTYPE_BYTES, VLAN_TAG_BYTES
 
 from hw.rx_parser.tb.parser_frames import KNOWN_FRAMES, random_frame
 from hw.tb_utils.axi_stream import AXI_WORD_BYTES
@@ -170,10 +172,44 @@ async def test_tso(dut) -> None:
         return
     tb.sequence.gap_rate = 0.1
     for vlan in (False, True):
-        for options in ([], TS_OPTS, SACK_OPTS):
-            await tb.send_tso(random.randint(MSS + 1, 8 * MSS), MSS, vlan=vlan, options=options)
-            await tb.send(tb.random_frame(300))
+        for ipv6 in (False, True):
+            for options in ([], TS_OPTS, SACK_OPTS):
+                await tb.send_tso(random.randint(MSS + 1, 8 * MSS), MSS, vlan=vlan, options=options, ipv6=ipv6)
+                await tb.send(tb.random_frame(300))
     await tb.send_tso(45 * MSS, MSS, options=TS_OPTS)
+    await tb.send_tso(44 * MSS, MSS, options=TS_OPTS, ipv6=True, ext=True)
+    await tb.finish()
+
+
+@cocotb.test()
+async def test_vlan_insert(dut) -> None:
+    tb = await TxTestBase.start(dut)
+    tb.sequence.gap_rate = 0.1
+    frames = [pad(bytes(packet)) for packet in KNOWN_FRAMES]
+    frames += [random_frame() for _ in range(100)]
+    for frame in frames:
+        if len(frame) < ETH_TYPE_OFF + ETHERTYPE_BYTES or len(frame) + VLAN_TAG_BYTES > tb.max_frame:
+            continue
+        meta = replace(linux_meta(frame), vlan=True, vlan_tci=random.getrandbits(16))
+        await tb.send(seed(frame, meta) if meta.csum else frame, meta)
+        if random.random() < 0.3:
+            await tb.send(tb.random_frame(300))
+    for words in range(1, 4):
+        for tail in range(-6, 2):
+            length = words * AXI_WORD_BYTES + tail
+            await tb.send(random.randbytes(length), TxMeta(frame_len=length, vlan=True, vlan_tci=random.getrandbits(16)))
+    await tb.finish()
+
+
+@cocotb.test()
+async def test_vlan_tso(dut) -> None:
+    tb = await TxTestBase.start(dut)
+    if tb.max_frame < TSO_MIN_FIFO_FRAME:
+        return
+    for ipv6 in (False, True):
+        for options in ([], TS_OPTS, SACK_OPTS):
+            await tb.send_tso(random.randint(MSS + 1, 8 * MSS), MSS, tci=random.getrandbits(16), options=options, ipv6=ipv6)
+            await tb.send(tb.random_frame(300))
     await tb.finish()
 
 

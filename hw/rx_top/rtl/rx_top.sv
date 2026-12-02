@@ -29,6 +29,7 @@ module rx_top
   input  flow_cmd_t                             flow_cmd_i,
   input  mac_filter_cfg_t                       filter_cfg_i,
   input  pause_cfg_t                            pause_cfg_i,
+  input  logic                                  vlan_strip_i,
 
   output logic                                  paused_o,
   output logic                                  pause_valid_o,
@@ -57,6 +58,8 @@ module rx_top
   localparam int MIN_WORDS = ETH_MIN_FRAME_BYTES / ETH_DATA_BYTES;
   localparam int WORDS_W   = $clog2(MIN_WORDS + 1);
   localparam int USED_W    = $clog2(FIFO_DEPTH) + 1;
+
+  axi_stream_if #(.DATA_W(m_axi.DATA_W)) fifo_axi ();
 
   rx_eth_stream_t          pcs_stream;
   rx_eth_stream_t          eth_stream;
@@ -370,8 +373,17 @@ module rx_top
       .meta_i      (meta),
       .cancel_o    (fifo_cancel),
       .used_o      (fifo_used),
-      .queue_o     (queue_o),
-      .m_axi       (m_axi)
+      .queue_o     (),
+      .m_axi       (fifo_axi)
+  );
+
+  rx_vlan_strip rx_vlan_strip_inst (
+      .clk    (axi_clk),
+      .rst    (axi_rst),
+      .en_i   (vlan_strip_i),
+      .s_axi  (fifo_axi),
+      .m_axi  (m_axi),
+      .queue_o(queue_o)
   );
 
   assign overflow_drops_o  = overflow_drops_q;

@@ -5,6 +5,7 @@
 #include <linux/etherdevice.h>
 #include <linux/if_vlan.h>
 #include <linux/iopoll.h>
+#include <linux/ipv6.h>
 
 #include <asm/unaligned.h>
 
@@ -95,6 +96,9 @@ static int rx_clean_skb(struct xdma_rx_ring* rx_ring, int budget) {
 			skb->csum = csum_unfold(meta->csum);
 		}
 
+		if (meta->flags & ETH_RX_META_VLAN)
+			__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), le16_to_cpu(meta->vlan_tci));
+
 		packets++;
 		bytes += frame_len;
 
@@ -132,6 +136,24 @@ static u16 tso_be_sum(__wsum sum) {
 
 static void tx_fill_tso_meta(struct eth_tx_meta* meta, const struct sk_buff* skb) {
 	const struct tcphdr* th = tcp_hdr(skb);
+
+	meta->flags |= ETH_TX_META_TSO;
+	meta->mss = cpu_to_le16(skb_shinfo(skb)->gso_size);
+	meta->hdr_len = skb_tcp_all_headers(skb);
+	meta->l3_pos = skb_network_offset(skb);
+	meta->tcp_seq = cpu_to_le32(ntohl(th->seq));
+	meta->tcp_flags = tcp_flag_byte(th);
+
+	// The hw writes each segment's payload_len; IPv6 has no id or header checksum
+	if (skb_shinfo(skb)->gso_type & SKB_GSO_TCPV6) {
+		__wsum addr_sum = csum_partial(&ipv6_hdr(skb)->saddr, 2 * sizeof(struct in6_addr), 0);
+		__wsum pseudo = csum_add(addr_sum, (__force __wsum)htonl(IPPROTO_TCP));
+
+		meta->flags |= ETH_TX_META_IPV6;
+		meta->tcp_csum_seed = cpu_to_le16(tso_be_sum(pseudo));
+		return;
+	}
+
 	const struct iphdr* iph = ip_hdr(skb);
 
 	// The hw adds each segment's tot_len and id, so leave them and the check out
@@ -139,14 +161,8 @@ static void tx_fill_tso_meta(struct eth_tx_meta* meta, const struct sk_buff* skb
 	ip_sum = csum_sub(ip_sum, csum_partial(&iph->tot_len, sizeof(iph->tot_len) + sizeof(iph->id), 0));
 	ip_sum = csum_sub(ip_sum, csum_partial(&iph->check, sizeof(iph->check), 0));
 
-	meta->flags |= ETH_TX_META_TSO;
-	meta->mss = cpu_to_le16(skb_shinfo(skb)->gso_size);
-	meta->hdr_len = skb_tcp_all_headers(skb);
-	meta->l3_pos = skb_network_offset(skb);
 	meta->ip_id = cpu_to_le16(ntohs(iph->id));
 	meta->ip_csum_base = cpu_to_le16(tso_be_sum(ip_sum));
-	meta->tcp_seq = cpu_to_le32(ntohl(th->seq));
-	meta->tcp_flags = tcp_flag_byte(th);
 	meta->tcp_csum_seed = cpu_to_le16(tso_be_sum(csum_tcpudp_nofold(iph->saddr, iph->daddr, 0, IPPROTO_TCP, 0)));
 }
 
@@ -160,6 +176,10 @@ static void tx_fill_meta(struct xdma_tx_ring* tx_ring, u32 idx, const struct sk_
 		meta->csum_offset = cpu_to_le16(skb->csum_offset);
 	}
 	meta->frame_len = cpu_to_le16(skb->len);
+	if (skb_vlan_tag_present(skb)) {
+		meta->flags |= ETH_TX_META_VLAN;
+		meta->vlan_tci = cpu_to_le16(skb_vlan_tag_get(skb));
+	}
 	if (skb_is_gso(skb))
 		tx_fill_tso_meta(meta, skb);
 
@@ -815,14 +835,15 @@ static void eth_get_stats64(struct net_device* net_dev, struct rtnl_link_stats64
 	stats->rx_otherhost_dropped = ioread32(xndev->regs + NIC_REG_RX_FILTER);
 }
 
-// The hw segments IPv4/TCP only, within these mss and header limits
+// The hw segments IPv4/IPv6 TCP only, within these mss and header limits
 static netdev_features_t eth_features_check(struct sk_buff* skb, struct net_device* net_dev,
 					    netdev_features_t features) {
 	features = vlan_features_check(skb, features);
 	if (!skb_is_gso(skb))
 		return features;
 
-	if (vlan_get_protocol(skb) != htons(ETH_P_IP) || skb_shinfo(skb)->gso_size < TSO_MIN_MSS ||
+	__be16 proto = vlan_get_protocol(skb);
+	if ((proto != htons(ETH_P_IP) && proto != htons(ETH_P_IPV6)) || skb_shinfo(skb)->gso_size < TSO_MIN_MSS ||
 	    skb_tcp_all_headers(skb) > TSO_MAX_HDR_LEN)
 		features &= ~NETIF_F_GSO_MASK;
 
@@ -849,9 +870,14 @@ static int eth_change_mtu(struct net_device* net_dev, int new_mtu) {
 	return rv;
 }
 
+void eth_vlan_write(struct net_device_priv* xndev, netdev_features_t features) {
+	iowrite32(features & NETIF_F_HW_VLAN_CTAG_RX ? NIC_VLAN_STRIP : 0, xndev->regs + NIC_REG_VLAN);
+}
+
 static int eth_set_features(struct net_device* net_dev, netdev_features_t features) {
 	if ((net_dev->features & ~features) & NETIF_F_NTUPLE)
 		eth_flow_flush(netdev_priv(net_dev), true);
+	eth_vlan_write(netdev_priv(net_dev), features);
 	return 0;
 }
 

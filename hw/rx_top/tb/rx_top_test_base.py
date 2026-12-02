@@ -95,6 +95,8 @@ class RxTopTestBase(
         self.dut.filter_cfg_i.value = MacFilter().packed()
         self.dut.pause_cfg_i.value = 0
         self.dut.pause_ready_i.value = 1
+        self.vlan_strip = False
+        self.dut.vlan_strip_i.value = 0
         self.pause_reqs: list[int] = []
         self.paused_cycles = 0
         self.locked_cycles = 0
@@ -147,6 +149,10 @@ class RxTopTestBase(
 
     def set_pause(self, rx_en: bool, tx_en: bool) -> None:
         self.dut.pause_cfg_i.value = pause_cfg(rx_en, tx_en)
+
+    def set_vlan_strip(self, en: bool) -> None:
+        self.vlan_strip = en
+        self.dut.vlan_strip_i.value = int(en)
 
     def drops(self) -> dict[str, int]:
         return {name: int(getattr(self.dut, name).value) for name in COUNTERS}
@@ -201,7 +207,7 @@ class RxTopTestBase(
     def check(self) -> None:
         sent = [
             Expected(
-                expected_delivery(e.data, self.key, self.udp_ports_en, self.reta),
+                expected_delivery(e.data, self.key, self.udp_ports_en, self.reta, self.vlan_strip),
                 e.required,
             )
             for e in self.model.items

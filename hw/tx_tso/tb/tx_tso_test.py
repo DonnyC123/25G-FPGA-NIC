@@ -41,6 +41,17 @@ async def test_header_lengths(dut) -> None:
 
 
 @cocotb.test()
+async def test_ipv6(dut) -> None:
+    tb = await TxTsoTestBase.start(dut)
+    for vlan in (False, True):
+        for ext in (False, True):
+            for options in ([], TS_OPTS, SACK_OPTS):
+                await tb.send_tso(3 * MSS + 17, MSS, vlan=vlan, options=options, ipv6=True, ext=ext)
+    await tb.send_tso(65535 - 86, MSS, options=TS_OPTS, ipv6=True)
+    await tb.finish()
+
+
+@cocotb.test()
 async def test_mss_and_tails(dut) -> None:
     tb = await TxTsoTestBase.start(dut)
     for mss in (64, 65, 100, 536, 1000, 1447, 1460, 8948):
@@ -74,14 +85,22 @@ async def test_mixed_backpressure(dut) -> None:
         else:
             mss = random.choice((536, 1448, 1460, random.randint(64, 2000)))
             options = random.choice(([], TS_OPTS, SACK_OPTS))
-            await tb.send_tso(random.randint(mss + 1, 12 * mss), mss, vlan=random.random() < 0.3, options=options)
+            await tb.send_tso(
+                random.randint(mss + 1, 12 * mss),
+                mss,
+                vlan=random.random() < 0.3,
+                options=options,
+                ipv6=random.random() < 0.4,
+                ext=random.random() < 0.3,
+            )
     await tb.finish()
 
 
 @cocotb.test()
 async def test_model_segments_are_valid(dut) -> None:
     for vlan in (False, True):
-        for options in ([], TS_OPTS, SACK_OPTS):
-            frame, l3_pos = super_frame(7 * MSS + 9, vlan=vlan, options=options)
-            for seg in expected_wire_frames(frame, tso_meta(frame, l3_pos, MSS)):
-                assert valid_segment(seg, l3_pos)
+        for ipv6, ext in ((False, False), (True, False), (True, True)):
+            for options in ([], TS_OPTS, SACK_OPTS):
+                frame, l3_pos = super_frame(7 * MSS + 9, vlan=vlan, options=options, ipv6=ipv6, ext=ext)
+                for seg in expected_wire_frames(frame, tso_meta(frame, l3_pos, MSS)):
+                    assert valid_segment(seg, l3_pos)

@@ -29,6 +29,7 @@ module tx_top
   axi_stream_if #(.DATA_W(s_axi.DATA_W)) tso_axi ();
   axi_stream_if #(.DATA_W(s_axi.DATA_W)) seg_axi ();
   axi_stream_if #(.DATA_W(s_axi.DATA_W)) frame_axi ();
+  axi_stream_if #(.DATA_W(s_axi.DATA_W)) vlan_axi ();
 
   tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) fifo_stream ();
   tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) csum_stream ();
@@ -115,6 +116,14 @@ module tx_top
       .ready_i(skid_result_ready)
   );
 
+  tx_vlan_insert tx_vlan_insert_inst (
+      .clk   (axi_clk),
+      .rst   (axi_rst),
+      .s_axi (frame_axi),
+      .meta_i(frame_meta),
+      .m_axi (vlan_axi)
+  );
+
   tx_fifo_ctrl #(
       .FIFO_DEPTH(FIFO_DEPTH)
   ) tx_fifo_ctrl_inst (
@@ -122,7 +131,7 @@ module tx_top
       .s_rst      (axi_rst),
       .m_clk      (eth_clk),
       .m_rst      (eth_rst),
-      .s_axi      (frame_axi),
+      .s_axi      (vlan_axi),
       .tx_stream_o(fifo_stream)
   );
 

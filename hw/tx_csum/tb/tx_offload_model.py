@@ -22,6 +22,8 @@ class TxMeta:
     csum_start: int = 0
     csum_offset: int = 0
     frame_len: int = 0
+    vlan: bool = False
+    vlan_tci: int = 0
 
     @property
     def csum_pos(self) -> int:
@@ -29,9 +31,14 @@ class TxMeta:
 
     def pack(self) -> bytes:
         out = bytearray(meta_pkg.TX_META_BYTES)
-        out[meta_pkg.TX_META_FLAGS_OFF] = int(self.csum) << meta_pkg.TX_META_CSUM_BIT
+        out[meta_pkg.TX_META_FLAGS_OFF] = (
+            int(self.csum) << meta_pkg.TX_META_CSUM_BIT | int(self.vlan) << meta_pkg.TX_META_VLAN_BIT
+        )
         for name, off in FIELDS:
             out[off : off + FIELD_BYTES] = getattr(self, name).to_bytes(FIELD_BYTES, "little")
+        out[meta_pkg.TX_META_TCI_OFF : meta_pkg.TX_META_TCI_OFF + FIELD_BYTES] = self.vlan_tci.to_bytes(
+            FIELD_BYTES, "little"
+        )
         return bytes(out)
 
     @classmethod
@@ -39,8 +46,22 @@ class TxMeta:
         fields = {
             name: int.from_bytes(data[off : off + FIELD_BYTES], "little") for name, off in FIELDS
         }
-        csum = bool(data[meta_pkg.TX_META_FLAGS_OFF] >> meta_pkg.TX_META_CSUM_BIT & 1)
-        return cls(csum, **fields)
+        flags = data[meta_pkg.TX_META_FLAGS_OFF]
+        return cls(
+            bool(flags >> meta_pkg.TX_META_CSUM_BIT & 1),
+            **fields,
+            vlan=bool(flags >> meta_pkg.TX_META_VLAN_BIT & 1),
+            vlan_tci=int.from_bytes(
+                data[meta_pkg.TX_META_TCI_OFF : meta_pkg.TX_META_TCI_OFF + FIELD_BYTES], "little"
+            ),
+        )
+
+
+def insert_vlan(frame: bytes, meta: TxMeta) -> bytes:
+    if not meta.vlan:
+        return frame
+    tag = pkg.ETHERTYPE_VLAN.to_bytes(pkg.ETHERTYPE_BYTES, "big") + meta.vlan_tci.to_bytes(2, "big")
+    return frame[: pkg.ETH_TYPE_OFF] + tag + frame[pkg.ETH_TYPE_OFF :]
 
 
 def offload_csum(frame: bytes, meta: TxMeta) -> int | None:

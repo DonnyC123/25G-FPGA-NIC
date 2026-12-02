@@ -34,6 +34,7 @@ module nic_regs_top
   output logic                               udp_ports_en_o,
   output logic [RETA_SIZE*RSS_QUEUE_W-1:0]   reta_o,
   output rx_chan_mask_t                      rx_chan_mask_o,
+  output logic                               vlan_strip_o,
   output logic                               flow_cmd_valid_o,
   output logic [$bits(flow_cmd_t)-1:0]       flow_cmd_o,
   output logic [NIC_PORTS-1:0]               tx_rst_o,
@@ -49,6 +50,7 @@ module nic_regs_top
   logic [NIC_PORTS-1:0]                                 udp_ports_en;
   logic [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta;
   rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
+  logic [NIC_PORTS-1:0]                                 vlan_strip;
   logic [NIC_PORTS-1:0]                                 flow_cmd_valid;
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
   tx_chan_mask_t [NIC_PORTS-1:0]                        tx_chan_mask;
@@ -82,6 +84,7 @@ module nic_regs_top
       .udp_ports_en_o  (udp_ports_en),
       .reta_o          (reta),
       .rx_chan_mask_o  (rx_chan_mask),
+      .vlan_strip_o    (vlan_strip),
       .flow_cmd_valid_o(flow_cmd_valid),
       .flow_cmd_o      (flow_cmd),
       .tx_rst_o        (tx_rst_o),
@@ -104,6 +107,7 @@ module nic_regs_top
     udp_ports_en_o = udp_ports_en[0];
     reta_o         = reta[0];
     rx_chan_mask_o   = rx_chan_mask[0];
+    vlan_strip_o     = vlan_strip[0];
     flow_cmd_valid_o = flow_cmd_valid[0];
     flow_cmd_o       = flow_cmd[0];
     tx_chan_mask_o   = tx_chan_mask[0];

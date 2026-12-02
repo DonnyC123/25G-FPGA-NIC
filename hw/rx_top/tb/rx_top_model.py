@@ -9,8 +9,10 @@ from hw.rx_csum.tb.rx_csum_model import expected_csum
 from hw.rx_fifo.tb.rx_meta_model import CSUM_BYTES, meta_beat
 from hw.rx_parser.tb.rx_parser_model import VLAN_TYPES, parse
 from hw.rx_rss.tb.rss_model import expected_rss
+from hw.tb_utils.net.checksum import CSUM_MASK, ones_sum_fold
 
 META_BYTES = meta_pkg.RX_META_BYTES
+TCI_BYTES = 2
 BROADCAST = b"\xff" * filt.ETH_ADDR_BYTES
 CRC_W = 32
 
@@ -85,12 +87,29 @@ def normalize(delivered: bytes) -> bytes:
     if header_predictable(wire):
         return delivered
     blanked = bytearray(META_BYTES)
-    csum = slice(meta_pkg.RX_META_CSUM_OFF, meta_pkg.RX_META_CSUM_OFF + CSUM_BYTES)
-    blanked[csum] = meta[csum]
+    for off, size in ((meta_pkg.RX_META_CSUM_OFF, CSUM_BYTES), (meta_pkg.RX_META_TCI_OFF, TCI_BYTES + 1)):
+        blanked[off : off + size] = meta[off : off + size]
     return bytes(blanked) + wire
 
 
+def strip_vlan(beat: bytes, wire: bytes) -> bytes:
+    tci_off = parse_pkg.ETH_TYPE_OFF + parse_pkg.ETHERTYPE_BYTES
+    inner_off = parse_pkg.ETH_TYPE_OFF + parse_pkg.VLAN_TAG_BYTES
+    tci = be16(wire, tci_off)
+    csum_end = meta_pkg.RX_META_CSUM_OFF + CSUM_BYTES
+    csum = be16(beat, meta_pkg.RX_META_CSUM_OFF)
+    csum = ones_sum_fold(csum + (~tci & CSUM_MASK) + (~be16(wire, inner_off) & CSUM_MASK))
+    out = bytearray(beat)
+    out[meta_pkg.RX_META_CSUM_OFF : csum_end] = csum.to_bytes(CSUM_BYTES, "big")
+    out[meta_pkg.RX_META_TCI_OFF : meta_pkg.RX_META_TCI_OFF + TCI_BYTES] = tci.to_bytes(TCI_BYTES, "little")
+    out[meta_pkg.RX_META_FLAGS_OFF] |= 1 << meta_pkg.RX_META_VLAN_BIT
+    return bytes(out) + wire[: parse_pkg.ETH_TYPE_OFF] + wire[inner_off:]
+
+
 def expected_delivery(
-    wire: bytes, key: bytes, udp_ports_en: bool, reta: list[int]
+    wire: bytes, key: bytes, udp_ports_en: bool, reta: list[int], vlan_strip: bool = False
 ) -> bytes:
-    return normalize(meta_beat(expected_meta(wire, key, udp_ports_en, reta)) + wire)
+    beat = meta_beat(expected_meta(wire, key, udp_ports_en, reta))
+    if vlan_strip and be16(wire, parse_pkg.ETH_TYPE_OFF) == parse_pkg.ETHERTYPE_VLAN:
+        return normalize(strip_vlan(beat, wire))
+    return normalize(beat + wire)

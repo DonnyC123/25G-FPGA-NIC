@@ -22,5 +22,6 @@ verilog_library(
         "//hw/rx_mac/rtl:pause_detect",
         "//hw/rx_pcs/rtl:rx_pcs",
         "//hw/rx_rss/rtl:rx_rss",
+        "//hw/rx_vlan/rtl:rx_vlan_strip",
     ],
 )

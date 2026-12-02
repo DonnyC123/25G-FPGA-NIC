@@ -17,6 +17,7 @@ module nic_regs
   output logic              [NIC_PORTS-1:0]                                 udp_ports_en_o,
   output logic              [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_o,
   output rx_chan_mask_t     [NIC_PORTS-1:0]                                 rx_chan_mask_o,
+  output logic              [NIC_PORTS-1:0]                                 vlan_strip_o,
   output logic              [NIC_PORTS-1:0]                                 flow_cmd_valid_o,
   output flow_cmd_t         [NIC_PORTS-1:0]                                 flow_cmd_o,
   output logic              [NIC_PORTS-1:0]                                 tx_rst_o,
@@ -47,6 +48,7 @@ module nic_regs
   end
 
   localparam rx_cfg_regs_t RESET_REGS = '{
+      vlan: '0,
       pause: NIC_REGS_DATA_W'((1 << PAUSE_RX_BIT) | (1 << PAUSE_TX_BIT)),
       filter: NIC_REGS_DATA_W'(1 << FILTER_PROMISC_BIT),
       mc_hash: '0,
@@ -390,6 +392,7 @@ module nic_regs
   always_comb begin
     for (int p = 0; p < NIC_PORTS; p++) begin
       rx_chan_mask_o[p] = cfg_q[p].regs.ctrl[RSS_CTRL_CHAN_OFF+:NIC_RX_CHANNELS];
+      vlan_strip_o[p]   = cfg_q[p].regs.vlan[VLAN_STRIP_BIT];
       tx_rst_o[p]       = port_rst_q[p][RESET_TX_BIT];
       rx_rst_o[p]       = port_rst_q[p][RESET_RX_BIT];
       tx_chan_mask_o[p] = tx_chan_q[p];

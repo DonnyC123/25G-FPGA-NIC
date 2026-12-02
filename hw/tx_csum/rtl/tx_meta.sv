@@ -79,6 +79,8 @@ module tx_meta
         frame_meta_d.csum_start  = {data_in[TX_META_START_OFF+1], data_in[TX_META_START_OFF]};
         frame_meta_d.csum_offset = {data_in[TX_META_OFFSET_OFF+1], data_in[TX_META_OFFSET_OFF]};
         frame_meta_d.frame_len   = {data_in[TX_META_LEN_OFF+1], data_in[TX_META_LEN_OFF]};
+        frame_meta_d.vlan        = data_in[TX_META_FLAGS_OFF][TX_META_VLAN_BIT];
+        frame_meta_d.vlan_tci    = {data_in[TX_META_TCI_OFF+1], data_in[TX_META_TCI_OFF]};
       end else begin
         pos_d       = s_axi.last ? '0 : pos_q + TX_OFF_W'(MASK_W);
         data_d      = s_axi.data;

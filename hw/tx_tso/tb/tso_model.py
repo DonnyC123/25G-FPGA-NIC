@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from hw.common.pkg import parser_pkg as ppkg
 from hw.common.pkg import tx_meta_pkg as pkg
 from scapy.layers.inet import IP, TCP
+from scapy.layers.inet6 import IPv6, IPv6ExtHdrDestOpt
 from scapy.layers.l2 import Dot1Q, Ether
 from scapy.packet import Raw
 
@@ -13,6 +14,7 @@ from hw.tx_csum.tb.tx_offload_model import TxMeta, expected_offload
 IP_TOT_LEN_OFF = 2
 IP_ID_OFF = 4
 IP_CHECK_OFF = 10
+IP6_PAYLOAD_LEN_OFF = 4
 TCP_SEQ_OFF = 4
 TCP_DOFF_OFF = 12
 TCP_FLAGS_OFF = 13
@@ -49,20 +51,22 @@ class TsoMeta:
     tcp_seq: int
     tcp_flags: int
     tcp_csum_seed: int
+    ipv6: bool = False
 
     def pack(self) -> bytes:
         out = bytearray(self.tx.pack())
-        out[pkg.TX_META_FLAGS_OFF] |= 1 << pkg.TX_META_TSO_BIT
+        out[pkg.TX_META_FLAGS_OFF] |= 1 << pkg.TX_META_TSO_BIT | self.ipv6 << pkg.TX_META_IPV6_BIT
         for name, off, size in TSO_FIELDS:
             out[off : off + size] = getattr(self, name).to_bytes(size, "little")
         return bytes(out)
 
     @classmethod
     def unpack(cls, data: bytes) -> "TsoMeta | None":
-        if not data[pkg.TX_META_FLAGS_OFF] >> pkg.TX_META_TSO_BIT & 1:
+        flags = data[pkg.TX_META_FLAGS_OFF]
+        if not flags >> pkg.TX_META_TSO_BIT & 1:
             return None
         fields = {name: int.from_bytes(data[off : off + size], "little") for name, off, size in TSO_FIELDS}
-        return cls(TxMeta.unpack(data), **fields)
+        return cls(TxMeta.unpack(data), **fields, ipv6=bool(flags >> pkg.TX_META_IPV6_BIT & 1))
 
 
 def super_frame(
@@ -72,10 +76,16 @@ def super_frame(
     flags: str = "PA",
     seq: int = 1000,
     ip_id: int = 7,
+    ipv6: bool = False,
+    ext: bool = False,
 ) -> tuple[bytes, int]:
     eth = Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
     l2 = eth / Dot1Q(vlan=5) if vlan else eth
-    ip = IP(src="10.25.0.1", dst="10.25.0.2", id=ip_id, flags="DF")
+    if ipv6:
+        ip = IPv6(src="fd00::1", dst="fd00::2")
+        ip = ip / IPv6ExtHdrDestOpt() if ext else ip
+    else:
+        ip = IP(src="10.25.0.1", dst="10.25.0.2", id=ip_id, flags="DF")
     tcp = TCP(sport=40000, dport=5201, seq=seq, flags=flags, options=options or [])
     payload = Raw(bytes((i * 7 + 3) & 0xFF for i in range(payload_len)))
     l3_pos = ppkg.ETH_TYPE_OFF + ppkg.ETHERTYPE_BYTES + (ppkg.VLAN_TAG_BYTES if vlan else 0)
@@ -90,23 +100,40 @@ def put(data: bytearray, off: int, size: int, value: int) -> None:
     data[off : off + size] = value.to_bytes(size, "big")
 
 
+def is_ipv6(frame: bytes, l3_pos: int) -> bool:
+    return frame[l3_pos] >> 4 == ppkg.IPV6_VERSION
+
+
+def l4_pos(frame: bytes) -> int:
+    return len(frame) - len(Ether(frame)[TCP])
+
+
+def pseudo_addrs(frame: bytes, l3_pos: int) -> bytes:
+    if is_ipv6(frame, l3_pos):
+        off, size = ppkg.IPV6_ADDR_OFF, ppkg.IPV6_ADDR_LEN
+    else:
+        off, size = ppkg.IPV4_ADDR_OFF, ppkg.IPV4_ADDR_LEN
+    return frame[l3_pos + off : l3_pos + off + 2 * size]
+
+
 def tso_meta(frame: bytes, l3_pos: int, mss: int) -> TsoMeta:
-    l4 = l3_pos + ((frame[l3_pos] & 0xF) << ppkg.IPV4_IHL_SHIFT)
+    l4 = l4_pos(frame)
     hdr_len = l4 + ((frame[l4 + TCP_DOFF_OFF] >> 4) << 2)
+    ipv6 = is_ipv6(frame, l3_pos)
     ip = bytearray(frame[l3_pos:l4])
     for off in (IP_TOT_LEN_OFF, IP_ID_OFF, IP_CHECK_OFF):
         put(ip, off, 2, 0)
-    addrs = frame[l3_pos + ppkg.IPV4_ADDR_OFF : l3_pos + ppkg.IPV4_ADDR_OFF + 2 * ppkg.IPV4_ADDR_LEN]
     return TsoMeta(
         tx=TxMeta(True, l4, TCP_CHECK_OFF, len(frame)),
         mss=mss,
         hdr_len=hdr_len,
         l3_pos=l3_pos,
-        ip_id=be(frame, l3_pos + IP_ID_OFF, 2),
-        ip_csum_base=ones_sum(bytes(ip)),
+        ip_id=0 if ipv6 else be(frame, l3_pos + IP_ID_OFF, 2),
+        ip_csum_base=0 if ipv6 else ones_sum(bytes(ip)),
         tcp_seq=be(frame, l4 + TCP_SEQ_OFF, 4),
         tcp_flags=frame[l4 + TCP_FLAGS_OFF],
-        tcp_csum_seed=ones_sum(addrs + bytes([0, ppkg.IP_PROTO_TCP])),
+        tcp_csum_seed=ones_sum(pseudo_addrs(frame, l3_pos) + bytes([0, ppkg.IP_PROTO_TCP])),
+        ipv6=ipv6,
     )
 
 
@@ -119,9 +146,12 @@ def tso_segments(frame: bytes, meta: TsoMeta) -> list[bytes]:
         hdr = bytearray(frame[: meta.hdr_len])
         tot_len = meta.hdr_len - l3 + len(chunk)
         ip_id = (meta.ip_id + k) & ID_MASK
-        put(hdr, l3 + IP_TOT_LEN_OFF, 2, tot_len)
-        put(hdr, l3 + IP_ID_OFF, 2, ip_id)
-        put(hdr, l3 + IP_CHECK_OFF, 2, ~ones_sum_fold(meta.ip_csum_base + tot_len + ip_id) & CSUM_MASK)
+        if meta.ipv6:
+            put(hdr, l3 + IP6_PAYLOAD_LEN_OFF, 2, tot_len - ppkg.IPV6_HDR_BYTES)
+        else:
+            put(hdr, l3 + IP_TOT_LEN_OFF, 2, tot_len)
+            put(hdr, l3 + IP_ID_OFF, 2, ip_id)
+            put(hdr, l3 + IP_CHECK_OFF, 2, ~ones_sum_fold(meta.ip_csum_base + tot_len + ip_id) & CSUM_MASK)
         put(hdr, l4 + TCP_SEQ_OFF, 4, (meta.tcp_seq + k * meta.mss) & SEQ_MASK)
         flags = meta.tcp_flags
         if k != len(chunks) - 1:
@@ -159,13 +189,11 @@ class TsoModel(GenericModel):
 
 
 def valid_segment(seg: bytes, l3_pos: int) -> bool:
-    l4 = l3_pos + ((seg[l3_pos] & 0xF) << ppkg.IPV4_IHL_SHIFT)
-    addrs = seg[l3_pos + ppkg.IPV4_ADDR_OFF : l4]
-    pseudo = addrs[: 2 * ppkg.IPV4_ADDR_LEN] + bytes([0, ppkg.IP_PROTO_TCP]) + (len(seg) - l4).to_bytes(2, "big")
+    l4 = l4_pos(seg)
+    pseudo = pseudo_addrs(seg, l3_pos) + bytes([0, ppkg.IP_PROTO_TCP]) + (len(seg) - l4).to_bytes(2, "big")
     parsed = Ether(seg)
-    return (
-        ones_sum(seg[l3_pos:l4]) == CSUM_MASK
-        and ones_sum(pseudo + seg[l4:]) == CSUM_MASK
-        and parsed[IP].len == len(seg) - l3_pos
-        and TCP in parsed
-    )
+    if is_ipv6(seg, l3_pos):
+        ip_ok = parsed[IPv6].plen == len(seg) - l3_pos - ppkg.IPV6_HDR_BYTES
+    else:
+        ip_ok = ones_sum(seg[l3_pos:l4]) == CSUM_MASK and parsed[IP].len == len(seg) - l3_pos
+    return ip_ok and ones_sum(pseudo + seg[l4:]) == CSUM_MASK

@@ -1,6 +1,7 @@
 module tso_seg
   import tx_meta_pkg::*;
   import csum_pkg::*;
+  import parser_pkg::IPV6_HDR_BYTES;
 (
   input  logic                              clk,
   input  logic                              rst,
@@ -37,6 +38,7 @@ module tso_seg
   logic      [LEN_W-1:0]           seg_len;
   logic      [LEN_W-1:0]           left_after;
   logic                            seg_last;
+  logic      [LEN_W-1:0]           l3_len;
   logic      [LEN_W-1:0]           tot_len;
   logic      [TX_META_BYTE_W-1:0]  flags;
 
@@ -75,7 +77,8 @@ module tso_seg
     seg_len    = src_left < meta.mss ? src_left : meta.mss;
     left_after = src_left - seg_len;
     seg_last   = left_after == '0;
-    tot_len    = LEN_W'(meta.hdr_len) - LEN_W'(meta.l3_pos) + seg_len;
+    l3_len     = LEN_W'(meta.hdr_len) - LEN_W'(meta.l3_pos) + seg_len;
+    tot_len    = meta.ipv6 ? l3_len - LEN_W'(IPV6_HDR_BYTES) : l3_len;
 
     flags      = meta.tcp_flags;
     if (!seg_last) begin

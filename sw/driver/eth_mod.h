@@ -53,11 +53,14 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define SGDMA_TIMEOUT	   50
 #define XDMA_CREDIT_MAX	   1023
 #define XDMA_WB_COUNT_MASK 0xFFFFFF
-#define TX_FEATURES	   (NETIF_F_HW_CSUM | NETIF_F_SG | NETIF_F_TSO)
+#define TX_FEATURES	   (NETIF_F_HW_CSUM | NETIF_F_SG | NETIF_F_TSO | NETIF_F_TSO6)
 #define TSO_MIN_MSS	   64
 #define TSO_MAX_HDR_LEN	   128
 #define ETH_TX_META_CSUM   BIT(0)
 #define ETH_TX_META_TSO	   BIT(1)
+#define ETH_TX_META_IPV6   BIT(2)
+#define ETH_TX_META_VLAN   BIT(3)
+#define VLAN_FEATURES	   (NETIF_F_HW_VLAN_CTAG_RX | NETIF_F_HW_VLAN_CTAG_TX)
 
 // Per-port nic_regs block in the user BAR; matches hw/common/pkg/nic_regs_pkg.sv
 #define NIC_REGS_PORT_STRIDE 0x400
@@ -80,6 +83,8 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_REG_PAUSE	     0x060
 #define NIC_PAUSE_RX	     BIT(0)
 #define NIC_PAUSE_TX	     BIT(1)
+#define NIC_REG_VLAN	     0x064
+#define NIC_VLAN_STRIP	     BIT(0)
 #define NIC_REG_STATUS	     0x080
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
@@ -110,13 +115,16 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define ETH_RX_HASH_NONE 0
 #define ETH_RX_HASH_L3	 1
 #define ETH_RX_HASH_L4	 2
+#define ETH_RX_META_VLAN BIT(0)
 
 struct eth_rx_meta {
 	__le32 hash;
 	__sum16 csum;
 	u8 hash_type;
 	u8 rx_queue;
-	u8 rsvd[24];
+	__le16 vlan_tci;
+	u8 flags;
+	u8 rsvd[21];
 };
 
 static_assert(sizeof(struct eth_rx_meta) == 32);
@@ -139,7 +147,8 @@ struct eth_tx_meta {
 	u8 rsvd1;
 	// Pseudo-header sum without the length
 	__le16 tcp_csum_seed;
-	u8 rsvd[8];
+	__le16 vlan_tci;
+	u8 rsvd[6];
 } __packed;
 
 static_assert(sizeof(struct eth_tx_meta) == 32);
@@ -368,6 +377,7 @@ int eth_set_queues_live(struct net_device_priv* xndev, int count);
 void eth_datapath_reset(struct net_device_priv* xndev, bool assert);
 void eth_reset_task(struct work_struct* work);
 void eth_mac_write(struct net_device_priv* xndev);
+void eth_vlan_write(struct net_device_priv* xndev, netdev_features_t features);
 
 // eth_ethtool.c
 extern const struct ethtool_ops eth_ethtool_ops;

@@ -18,6 +18,7 @@ py_library(
     name = "tx_top_tb",
     srcs = ["tx_test_base.py"],
     deps = [
+        "//hw/common/pkg:parser_pkg_py",
         "//hw/common/pkg:pause_pkg_py",
         "//hw/common/pkg:tx_meta_pkg_py",
         "//hw/rx_parser/tb:parser_frames",

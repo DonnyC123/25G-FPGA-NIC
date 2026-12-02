@@ -4,12 +4,20 @@ from enum import Enum, auto
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from hw.common.pkg import pause_pkg, pcs_pkg, rss_pkg
-from hw.common.pkg.rx_meta_pkg import RX_META_TYPE_OFF
+from hw.common.pkg import parser_pkg, pause_pkg, pcs_pkg, rss_pkg
+from hw.common.pkg.rx_meta_pkg import (
+    RX_META_BYTES,
+    RX_META_CSUM_OFF,
+    RX_META_FLAGS_OFF,
+    RX_META_TYPE_OFF,
+    RX_META_VLAN_BIT,
+)
+from hw.rx_csum.tb.rx_csum_model import expected_csum
 from hw.rx_parser.tb.parser_frames import valid_frame
 from hw.rx_rss.tb.rss_model import HashType
 from hw.rx_top.tb.rx_top_model import BROADCAST, MacFilter, mc_hash_bucket
 from hw.rx_top.tb.rx_top_test_base import RxTopTestBase
+from hw.tb_utils.net.checksum import CSUM_MASK
 from hw.tb_utils.net.packets import ETH_MAX_LEN, pad, random_ip_frame
 from hw.tb_utils.net.pause import ADDR_BYTES, XOFF_QUANTA, pause_frame
 from hw.tb_utils.net.pcs_blocks import corruptions, encode
@@ -356,3 +364,50 @@ async def test_xoff_xon(dut) -> None:
     await tb.set_ready(1.0)
     await tb.finish()
     assert tb.pause_reqs == [XOFF_QUANTA, 0], f"pause requests {tb.pause_reqs} after draining"
+
+
+def tagged_frame(length: int) -> bytes:
+    hdr = random.randbytes(parser_pkg.ETH_TYPE_OFF) + parser_pkg.ETHERTYPE_VLAN.to_bytes(2, "big")
+    return hdr + random.randbytes(length - len(hdr))
+
+
+def stripped_csums_valid(items: list[bytes]) -> int:
+    stripped = 0
+    for item in items:
+        meta, wire = item[:RX_META_BYTES], item[RX_META_BYTES:]
+        if not meta[RX_META_FLAGS_OFF] >> RX_META_VLAN_BIT & 1:
+            continue
+        stripped += 1
+        csum = int.from_bytes(meta[RX_META_CSUM_OFF : RX_META_CSUM_OFF + 2], "big")
+        assert csum % CSUM_MASK == expected_csum(wire) % CSUM_MASK, f"stripped csum {csum:#x} wrong for {wire[:32].hex()}"
+    return stripped
+
+
+@cocotb.test()
+async def test_vlan_strip(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    tb.set_vlan_strip(True)
+    seq = tb.sequence
+    for length in range(MIN_LEN, MIN_LEN + 80):
+        await seq.add_frame(tagged_frame(length), random_lane())
+        await seq.add_idle(random.randint(0, 2))
+    for _ in range(150):
+        await seq.add_frame(valid_frame(), random_lane())
+        await seq.add_idle(random.randint(0, 2))
+    await tb.finish()
+    assert stripped_csums_valid(tb.monitor.items) >= 80
+
+
+@cocotb.test()
+async def test_vlan_strip_backpressure(dut) -> None:
+    tb = await RxTopTestBase.start(dut, ready_probability=0.3)
+    tb.set_vlan_strip(True)
+    seq = tb.sequence
+    for _ in range(80):
+        if random.random() < 0.5:
+            await seq.add_frame(tagged_frame(random.randint(MIN_LEN, 300)), random_lane())
+        else:
+            await seq.add_frame(valid_frame(), random_lane())
+        await seq.add_idle(random.randint(1, 4))
+    await tb.finish()
+    assert stripped_csums_valid(tb.monitor.items) > 0

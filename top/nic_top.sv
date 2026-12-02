@@ -60,6 +60,7 @@ module nic_top
   logic [NIC_PORTS-1:0][RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta;
   logic [NIC_PORTS-1:0]                                 cfg_eth_rst;
   rx_chan_mask_t [NIC_PORTS-1:0]                        rx_chan_mask;
+  logic [NIC_PORTS-1:0]                                 vlan_strip;
   logic [NIC_PORTS-1:0]                                 rx_busy;
   logic [NIC_PORTS-1:0]                                 flow_cmd_valid;
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
@@ -364,6 +365,7 @@ module nic_top
       .udp_ports_en_o  (udp_ports_en),
       .reta_o          (reta),
       .rx_chan_mask_o  (rx_chan_mask),
+      .vlan_strip_o    (vlan_strip),
       .flow_cmd_valid_o(flow_cmd_valid),
       .flow_cmd_o      (flow_cmd),
       .tx_rst_o        (tx_soft_rst),
@@ -562,6 +564,7 @@ module nic_top
         .flow_cmd_i       (flow_cmd[p]),
         .filter_cfg_i     (filter_cfg[p]),
         .pause_cfg_i      (pause_cfg[p]),
+        .vlan_strip_i     (vlan_strip[p]),
         .paused_o         (rx_paused),
         .pause_valid_o    (rx_pause_valid),
         .pause_ready_i    (rx_pause_ready),

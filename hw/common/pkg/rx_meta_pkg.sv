@@ -7,6 +7,9 @@ package rx_meta_pkg;
   localparam int RX_META_CSUM_OFF  = 4;
   localparam int RX_META_TYPE_OFF  = 6;
   localparam int RX_META_QUEUE_OFF = 7;
+  localparam int RX_META_TCI_OFF   = 8;
+  localparam int RX_META_FLAGS_OFF = 10;
+  localparam int RX_META_VLAN_BIT  = 0;
 
   typedef struct packed {
     logic [RX_META_HASH_W-1:0] hash;

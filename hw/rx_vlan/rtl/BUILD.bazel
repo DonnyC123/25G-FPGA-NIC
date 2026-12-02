@@ -1,0 +1,14 @@
+load("@rules_verilog//verilog:defs.bzl", "verilog_library")
+
+verilog_library(
+    name = "rx_vlan_strip",
+    srcs = ["rx_vlan_strip.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:csum_pkg",
+        "//hw/common/pkg:parser_pkg",
+        "//hw/common/pkg:pcs_pkg",
+        "//hw/common/pkg:rx_meta_pkg",
+        "//hw/rtl_utils/if:axi_stream_if",
+    ],
+)

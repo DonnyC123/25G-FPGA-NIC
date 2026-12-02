@@ -113,6 +113,7 @@ module tx_tso
   ) tso_hdr_patch_inst (
       .data_i     (hdr_src),
       .word_idx_i (hdr_idx_q),
+      .ipv6_i     (frame_meta.ipv6),
       .l3_pos_i   (frame_meta.l3_pos),
       .l4_pos_i   (l4_pos),
       .tot_len_i  (tot_len),

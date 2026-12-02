@@ -2,6 +2,7 @@ module csum_finish
   import csum_pkg::*;
   import tx_meta_pkg::*;
   import pcs_pkg::BYTE_W;
+  import parser_pkg::VLAN_TAG_BYTES;
 (
   input  logic                            clk,
   input  logic                            rst,
@@ -43,7 +44,7 @@ module csum_finish
     fits     = {1'b0, len_i} >= csum_end;
 
     result_d.l4_en   = meta_i.csum && fits;
-    result_d.l4_pos  = csum_pos;
+    result_d.l4_pos  = meta_i.vlan ? csum_pos + TX_OFF_W'(VLAN_TAG_BYTES) : csum_pos;
     result_d.l4_csum = csum;
   end
 

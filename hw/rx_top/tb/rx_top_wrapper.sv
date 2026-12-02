@@ -23,6 +23,7 @@ module rx_top_wrapper
   input  logic [RETA_SIZE-1:0][RSS_QUEUE_W-1:0] reta_i,
   input  logic [$bits(mac_filter_cfg_t)-1:0]    filter_cfg_i,
   input  logic [$bits(pause_cfg_t)-1:0]         pause_cfg_i,
+  input  logic                                  vlan_strip_i,
 
   output logic                                  paused_o,
   output logic                                  pause_valid_o,
@@ -65,6 +66,7 @@ module rx_top_wrapper
       .flow_cmd_i       ('0),
       .filter_cfg_i     (filter_cfg_i),
       .pause_cfg_i      (pause_cfg_i),
+      .vlan_strip_i     (vlan_strip_i),
       .paused_o         (paused_o),
       .pause_valid_o    (pause_valid_o),
       .pause_ready_i    (pause_ready_i),

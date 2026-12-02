@@ -5,6 +5,7 @@ verilog_library(
     srcs = ["tso_seg.sv"],
     deps = [
         "//hw/common/pkg:csum_pkg",
+        "//hw/common/pkg:parser_pkg",
         "//hw/common/pkg:tx_meta_pkg",
     ],
 )

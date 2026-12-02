@@ -8,9 +8,12 @@ package tx_meta_pkg;
   localparam int TX_META_OFFSET_OFF = 4;
   localparam int TX_META_LEN_OFF    = 6;
   localparam int TX_META_CSUM_BIT   = 0;
+  localparam int TX_META_VLAN_BIT   = 3;
+  localparam int TX_META_TCI_OFF    = 24;
   localparam int TX_OFF_W           = TX_META_FIELD_W + 1;
 
   localparam int TX_META_TSO_BIT       = 1;
+  localparam int TX_META_IPV6_BIT      = 2;
   localparam int TX_META_MSS_OFF       = 8;
   localparam int TX_META_HDR_LEN_OFF   = 10;
   localparam int TX_META_L3_POS_OFF    = 11;
@@ -29,9 +32,12 @@ package tx_meta_pkg;
     logic [TX_META_FIELD_W-1:0] csum_start;
     logic [TX_META_FIELD_W-1:0] csum_offset;
     logic [TX_META_FIELD_W-1:0] frame_len;
+    logic                       vlan;
+    logic [TX_META_FIELD_W-1:0] vlan_tci;
   } tx_meta_t;
 
   typedef struct packed {
+    logic                       ipv6;
     logic [TX_META_FIELD_W-1:0] mss;
     logic [TX_META_BYTE_W-1:0]  hdr_len;
     logic [TX_META_BYTE_W-1:0]  l3_pos;
@@ -50,7 +56,8 @@ package tx_meta_pkg;
 
   function automatic tso_meta_t tso_meta_unpack(input tx_meta_word_t word);
     tso_meta_t meta;
-    meta.mss           = meta_field(word, TX_META_MSS_OFF);
+    meta.ipv6          = word[TX_META_FLAGS_OFF][TX_META_IPV6_BIT];
+    meta.mss          = meta_field(word, TX_META_MSS_OFF);
     meta.hdr_len       = word[TX_META_HDR_LEN_OFF];
     meta.l3_pos        = word[TX_META_L3_POS_OFF];
     meta.ip_id         = meta_field(word, TX_META_IP_ID_OFF);

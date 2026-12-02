@@ -30,6 +30,7 @@ MAC_IDX = regs.REG_MAC_OFF // WORD_BYTES
 MC_HASH_IDX = regs.REG_MC_HASH_OFF // WORD_BYTES
 FILTER_IDX = regs.REG_FILTER_OFF // WORD_BYTES
 PAUSE_IDX = regs.REG_PAUSE_OFF // WORD_BYTES
+VLAN_IDX = regs.REG_VLAN_OFF // WORD_BYTES
 TUPLE_IDX = regs.REG_FLOW_TUPLE_OFF // WORD_BYTES
 FLOW_IDLE_POLLS = 64
 
@@ -86,6 +87,7 @@ class NicRegsModel:
             CTRL_IDX: 1 << regs.RSS_CTRL_CHAN_OFF,
             FILTER_IDX: 1 << regs.FILTER_PROMISC_BIT,
             PAUSE_IDX: 1 << regs.PAUSE_RX_BIT | 1 << regs.PAUSE_TX_BIT,
+            VLAN_IDX: 0,
         }
         for k, word in enumerate(default_key_words()):
             self.regs[KEY_IDX + k] = word
@@ -134,6 +136,10 @@ class NicRegsModel:
     @property
     def tx_chan_mask(self) -> int:
         return self.regs[TX_CHAN_IDX]
+
+    @property
+    def vlan_strip(self) -> int:
+        return (self.regs[VLAN_IDX] >> regs.VLAN_STRIP_BIT) & 1
 
     def words(self, base: int, count: int) -> int:
         return sum(self.regs[base + k] << (regs.NIC_REGS_DATA_W * k) for k in range(count))
@@ -212,6 +218,7 @@ class NicRegsTestBase:
             and int(self.dut.udp_ports_en_o.value) == self.model.udp_ports_en
             and int(self.dut.rx_chan_mask_o.value) == self.model.chan_mask
             and int(self.dut.tx_chan_mask_o.value) == self.model.tx_chan_mask
+            and int(self.dut.vlan_strip_o.value) == self.model.vlan_strip
             and int(self.dut.filter_cfg_o.value) == self.model.filter_cfg
             and int(self.dut.pause_cfg_o.value) == self.model.pause_cfg
         )
@@ -228,7 +235,8 @@ class NicRegsTestBase:
             f"vs {self.model.reta:#x}, udp {int(self.dut.udp_ports_en_o.value)} "
             f"vs {self.model.udp_ports_en}, chan {int(self.dut.rx_chan_mask_o.value):#x} "
             f"vs {self.model.chan_mask:#x}, tx chan {int(self.dut.tx_chan_mask_o.value):#x} "
-            f"vs {self.model.tx_chan_mask:#x}, filter {int(self.dut.filter_cfg_o.value):#x} "
+            f"vs {self.model.tx_chan_mask:#x}, vlan {int(self.dut.vlan_strip_o.value)} "
+            f"vs {self.model.vlan_strip}, filter {int(self.dut.filter_cfg_o.value):#x} "
             f"vs {self.model.filter_cfg:#x}, pause {int(self.dut.pause_cfg_o.value):#x} "
             f"vs {self.model.pause_cfg:#x}"
         )

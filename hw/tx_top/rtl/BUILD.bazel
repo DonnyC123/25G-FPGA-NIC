@@ -29,6 +29,7 @@ verilog_library(
         "//hw/tx_mac/rtl:tx_pause",
         "//hw/tx_pcs/rtl:tx_pcs",
         "//hw/tx_tso/rtl:tx_tso",
+        "//hw/tx_vlan/rtl:tx_vlan_insert",
         ":tx_pack",
     ],
 )
