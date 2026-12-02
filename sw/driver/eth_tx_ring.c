@@ -22,7 +22,6 @@ static int wr_sgdma_desc_regs_tx(struct xdma_tx_ring* tx_ring) {
 	}
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
-	tx_ring->credits_granted = 0;
 
 	// The hw count resets to 0 when Run rises, so the writeback must match
 	tx_ring->hw_wb_compl_virt->completed_desc_count = 0;

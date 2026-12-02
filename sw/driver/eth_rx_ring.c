@@ -27,7 +27,6 @@ static int wr_sgdma_desc_regs_rx(struct xdma_rx_ring* rx_ring) {
 		       (unsigned long)&sgdma->first_desc_adjacent - (unsigned long)sgdma);
 
 	w = cpu_to_le32(min_t(u32, rx_ring->driver_pi, XDMA_CREDIT_MAX));
-	pr_info("rx_ring->count=%u, granting initial credits=%u\n", rx_ring->count, le32_to_cpu(w));
 	dbg_tfr("iowrite32(0x%08x to 0x%p) (credits)\n", w, (void*)&sgdma->credits);
 	write_register(w, &sgdma->credits, (unsigned long)&sgdma->credits - (unsigned long)sgdma);
 

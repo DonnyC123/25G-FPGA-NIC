@@ -259,7 +259,6 @@ struct xdma_tx_ring {
 
 	// Descriptors filled but not yet granted to the engine as credits
 	u32 pending_desc;
-	u32 credits_granted;
 
 	// The link timer's last look at driver_ci, to catch a TX path that stops taking frames
 	u32 stall_ci;
