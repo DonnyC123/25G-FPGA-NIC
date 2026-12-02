@@ -39,6 +39,7 @@ cp "$$build_dir/eth_xdma.ko" $@
 """,
     local = True,
     tags = ["manual"],
+    visibility = ["//sw/hwtest:__pkg__"],
 )
 
 genrule(
