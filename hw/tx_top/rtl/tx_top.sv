@@ -3,6 +3,7 @@ module tx_top
   import tx_meta_pkg::csum_result_t;
   import tx_meta_pkg::tx_meta_t;
   import tx_meta_pkg::TX_META_BYTES;
+  import pause_pkg::pause_req_t;
 #(
   parameter int FIFO_DEPTH       = 64,
   parameter int SCRAMBLER_BYPASS = 0
@@ -13,6 +14,10 @@ module tx_top
   input  logic                     eth_rst,
 
          axi_stream_if.slave       s_axi,
+
+  input  logic                     paused_i,
+  input  logic                     pause_valid_i,
+  input  pause_req_t               pause_req_i,
 
   output logic [PCS_PAYLOAD_W-1:0] raw_data_o,
   output logic                     raw_valid_o
@@ -27,6 +32,7 @@ module tx_top
 
   tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) fifo_stream ();
   tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) csum_stream ();
+  tx_eth_stream_if #(.DATA_W(PCS_PAYLOAD_W)) pause_stream ();
 
   tx_meta_t                 frame_meta;
   logic [TX_META_BYTES-1:0] frame_csum_mask;
@@ -130,12 +136,22 @@ module tx_top
       .m_stream      (csum_stream)
   );
 
+  tx_pause tx_pause_inst (
+      .clk        (eth_clk),
+      .rst        (eth_rst),
+      .paused_i   (paused_i),
+      .req_valid_i(pause_valid_i),
+      .req_i      (pause_req_i),
+      .s_stream   (csum_stream),
+      .m_stream   (pause_stream)
+  );
+
   tx_pcs #(
       .SCRAMBLER_BYPASS(SCRAMBLER_BYPASS)
   ) tx_pcs_inst (
       .clk        (eth_clk),
       .rst        (eth_rst),
-      .tx_stream_i(csum_stream),
+      .tx_stream_i(pause_stream),
       .raw_data_o (raw_data_o),
       .raw_valid_o(raw_valid_o)
   );

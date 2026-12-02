@@ -2,14 +2,16 @@ import random
 from enum import Enum, auto
 
 import cocotb
+from cocotb.triggers import ClockCycles
 
-from hw.common.pkg import pcs_pkg, rss_pkg
+from hw.common.pkg import pause_pkg, pcs_pkg, rss_pkg
 from hw.common.pkg.rx_meta_pkg import RX_META_TYPE_OFF
 from hw.rx_parser.tb.parser_frames import valid_frame
 from hw.rx_rss.tb.rss_model import HashType
 from hw.rx_top.tb.rx_top_model import BROADCAST, MacFilter, mc_hash_bucket
 from hw.rx_top.tb.rx_top_test_base import RxTopTestBase
-from hw.tb_utils.net.packets import ETH_MAX_LEN, random_ip_frame
+from hw.tb_utils.net.packets import ETH_MAX_LEN, pad, random_ip_frame
+from hw.tb_utils.net.pause import ADDR_BYTES, XOFF_QUANTA, pause_frame
 from hw.tb_utils.net.pcs_blocks import corruptions, encode
 from hw.tb_utils.random_utils import pick, random_frame
 
@@ -35,6 +37,10 @@ ACTION_WEIGHTS = {
 
 MIN_LEN = pcs_pkg.ETH_MIN_FRAME_BYTES - pcs_pkg.ETH_FCS_BYTES
 MC_GROUPS = 4
+PAUSE_QUANTA = (1, 37, 300)
+PAUSE_SETTLE_CYCLES = 100
+XOFF_FRAMES = 12
+XOFF_FRAME_LEN = 400
 
 
 def random_lane() -> int:
@@ -47,6 +53,10 @@ def random_unicast() -> bytes:
 
 def random_multicast() -> bytes:
     return bytes([random.randrange(256) | 1]) + random.randbytes(5)
+
+
+def random_pause(quanta: int) -> bytes:
+    return pad(pause_frame(random.randbytes(ADDR_BYTES), quanta))
 
 
 def addressed_frame(dmac: bytes) -> bytes:
@@ -289,3 +299,60 @@ async def test_rss_metadata(dut) -> None:
     await tb.finish()
     types = {item[RX_META_TYPE_OFF] for item in tb.monitor.items}
     assert {HashType.L3, HashType.L4} <= types
+
+
+@cocotb.test()
+async def test_pause_frames_dropped(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    await tb.set_filter(MacFilter(addr=random_unicast(), promisc=False))
+    for _ in range(60):
+        quanta = random.randint(0, XOFF_QUANTA)
+        match random.randrange(4):
+            case 0:
+                await seq.add_frame(random_pause(quanta), random_lane())
+            case 1:
+                await seq.add_bad_fcs_frame(random_pause(quanta), random_lane())
+            case _:
+                await seq.add_frame(addressed_frame(BROADCAST), random_lane())
+        await seq.add_idle(random.randint(0, 2))
+    await tb.finish()
+    assert seq.pause > 0, "no pause frame was sent"
+
+
+@cocotb.test()
+async def test_pause_timer(dut) -> None:
+    tb = await RxTopTestBase.start(dut)
+    seq = tb.sequence
+    for rx_en in (True, False):
+        tb.set_pause(rx_en, False)
+        for quanta in PAUSE_QUANTA:
+            tb.paused_cycles = 0
+            await seq.add_frame(random_pause(quanta))
+            await seq.add_idle(tb.idle_cycles)
+            await tb.wait_for_driver_done()
+            await ClockCycles(dut.eth_clk, quanta * pause_pkg.PAUSE_QUANTUM_WORDS)
+            want = quanta * pause_pkg.PAUSE_QUANTUM_WORDS if rx_en else 0
+            assert tb.paused_cycles == want, f"quanta {quanta}: paused {tb.paused_cycles} cycles, want {want}"
+    tb.set_pause(True, False)
+    await seq.add_frame(random_pause(XOFF_QUANTA))
+    await seq.add_frame(random_pause(0))
+    await seq.add_idle(tb.idle_cycles)
+    await tb.wait_for_driver_done()
+    assert not dut.paused_o.value, "a zero-quanta pause frame did not resume"
+    await tb.finish()
+
+
+@cocotb.test()
+async def test_xoff_xon(dut) -> None:
+    tb = await RxTopTestBase.start(dut, ready_probability=0.0)
+    seq = tb.sequence
+    tb.set_pause(False, True)
+    for _ in range(XOFF_FRAMES):
+        await seq.add_frame(random_frame(XOFF_FRAME_LEN, XOFF_FRAME_LEN), random_lane())
+    await tb.set_ready(0.0)
+    await ClockCycles(dut.eth_clk, PAUSE_SETTLE_CYCLES)
+    assert tb.pause_reqs == [XOFF_QUANTA], f"pause requests {tb.pause_reqs} while full"
+    await tb.set_ready(1.0)
+    await tb.finish()
+    assert tb.pause_reqs == [XOFF_QUANTA, 0], f"pause requests {tb.pause_reqs} after draining"

@@ -7,6 +7,7 @@ verilog_library(
     deps = [
         "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:nic_regs_pkg",
+        "//hw/common/pkg:pause_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/rtl_utils:handshake_cdc",
         "//hw/rtl_utils:shift_reg",

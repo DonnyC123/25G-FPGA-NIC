@@ -44,6 +44,12 @@ sv_pkg(
 )
 
 sv_pkg(
+    name = "pause_pkg",
+    visibility = ["//visibility:public"],
+    deps = [":mac_filter_pkg"],
+)
+
+sv_pkg(
     name = "nic_regs_pkg",
     visibility = ["//visibility:public"],
     deps = [

@@ -5,6 +5,7 @@ module rx_top
   import csum_pkg::*;
   import rx_meta_pkg::*;
   import mac_filter_pkg::mac_filter_cfg_t;
+  import pause_pkg::*;
 #(
   parameter int DIN_W        = 64,
   parameter int GOOD_COUNT   = 64,
@@ -27,6 +28,12 @@ module rx_top
   input  logic                                  flow_cmd_valid_i,
   input  flow_cmd_t                             flow_cmd_i,
   input  mac_filter_cfg_t                       filter_cfg_i,
+  input  pause_cfg_t                            pause_cfg_i,
+
+  output logic                                  paused_o,
+  output logic                                  pause_valid_o,
+  input  logic                                  pause_ready_i,
+  output logic [PAUSE_QUANTA_W-1:0]             pause_quanta_o,
 
   output logic                                  locked_o,
   output logic                                  bitslip_o,
@@ -36,6 +43,8 @@ module rx_top
   output logic [DROP_COUNT_W-1:0]               pcs_drops_o,
   output logic [DROP_COUNT_W-1:0]               undersize_drops_o,
   output logic [DROP_COUNT_W-1:0]               filter_drops_o,
+  output logic [DROP_COUNT_W-1:0]               pause_rx_o,
+  output logic [DROP_COUNT_W-1:0]               pause_tx_o,
 
   output rx_eth_stream_t                       pcs_stream_o,
   output logic                                  crc_drop_o,
@@ -47,6 +56,7 @@ module rx_top
 
   localparam int MIN_WORDS = ETH_MIN_FRAME_BYTES / ETH_DATA_BYTES;
   localparam int WORDS_W   = $clog2(MIN_WORDS + 1);
+  localparam int USED_W    = $clog2(FIFO_DEPTH) + 1;
 
   rx_eth_stream_t          pcs_stream;
   rx_eth_stream_t          eth_stream;
@@ -63,6 +73,13 @@ module rx_top
   logic                    undersize_q;
   logic                    filter_drop;
   logic                    filter_drop_q;
+
+  logic                      pause_frame;
+  logic [PAUSE_QUANTA_W-1:0] pause_quanta;
+  logic                      pause_frame_q;
+  logic [PAUSE_QUANTA_W-1:0] pause_quanta_q;
+  logic                      pause_good;
+  logic [USED_W-1:0]         fifo_used;
 
   rss_meta_t              rss;
   logic [CSUM_W-1:0]       csum;
@@ -89,6 +106,10 @@ module rx_top
   logic [DROP_COUNT_W-1:0] undersize_drops_q;
   logic [DROP_COUNT_W-1:0] filter_drops_d;
   logic [DROP_COUNT_W-1:0] filter_drops_q;
+  logic [DROP_COUNT_W-1:0] pause_rx_d;
+  logic [DROP_COUNT_W-1:0] pause_rx_q;
+  logic [DROP_COUNT_W-1:0] pause_tx_d;
+  logic [DROP_COUNT_W-1:0] pause_tx_q;
 
   rx_pcs #(
       .DIN_W       (DIN_W),
@@ -118,6 +139,14 @@ module rx_top
       .eth_stream_i(pcs_stream),
       .cfg_i       (filter_cfg_i),
       .drop_o      (filter_drop)
+  );
+
+  pause_detect pause_detect_inst (
+      .clk         (eth_clk),
+      .rst         (eth_rst),
+      .eth_stream_i(pcs_stream),
+      .pause_o     (pause_frame),
+      .quanta_o    (pause_quanta)
   );
 
   rx_rss rx_rss_inst (
@@ -208,6 +237,32 @@ module rx_top
       .data_o(filter_drop_q)
   );
 
+  data_pipeline #(
+      .DATA_W    ($bits({pause_frame, pause_quanta})),
+      .PIPE_DEPTH(RX_RSS_LATENCY),
+      .RST_EN    (1)
+  ) pause_pipeline_inst (
+      .clk   (eth_clk),
+      .rst   (eth_rst),
+      .data_i({pause_frame, pause_quanta}),
+      .data_o({pause_frame_q, pause_quanta_q})
+  );
+
+  pause_ctrl #(
+      .FIFO_DEPTH(FIFO_DEPTH)
+  ) pause_ctrl_inst (
+      .clk          (eth_clk),
+      .rst          (eth_rst),
+      .cfg_i        (pause_cfg_i),
+      .rx_pause_i   (pause_good),
+      .rx_quanta_i  (pause_quanta_q),
+      .paused_o     (paused_o),
+      .fifo_used_i  (fifo_used),
+      .send_valid_o (pause_valid_o),
+      .send_ready_i (pause_ready_i),
+      .send_quanta_o(pause_quanta_o)
+  );
+
   always_comb begin
     meta           = '0;
     meta.hash      = rss.hash;
@@ -223,7 +278,7 @@ module rx_top
 
   always_comb begin
     fifo_stream      = eth_stream;
-    fifo_stream.drop = eth_stream.drop || crc_drop_q || undersize_q || filter_drop_q;
+    fifo_stream.drop = eth_stream.drop || crc_drop_q || undersize_q || filter_drop_q || pause_frame_q;
     if (discard_q) begin
       fifo_stream.valid = 1'b0;
     end
@@ -234,7 +289,8 @@ module rx_top
     pcs_error       = eth_stream.drop && !discard_q;
     undersize_error = undersize_q && !eth_stream.drop && !discard_q;
     crc_error       = crc_drop_q && !undersize_q && !eth_stream.drop && !discard_q;
-    filter_error    = filter_drop_q && !crc_drop_q && !undersize_q && !eth_stream.drop && !discard_q;
+    pause_good      = pause_frame_q && !crc_drop_q && !undersize_q && !eth_stream.drop;
+    filter_error    = filter_drop_q && !pause_frame_q && !crc_drop_q && !undersize_q && !eth_stream.drop && !discard_q;
   end
 
   always_comb begin
@@ -243,6 +299,8 @@ module rx_top
     pcs_drops_d       = pcs_drops_q;
     undersize_drops_d = undersize_drops_q;
     filter_drops_d    = filter_drops_q;
+    pause_rx_d        = pause_rx_q;
+    pause_tx_d        = pause_tx_q;
 
     if (overflow_drop) begin
       overflow_drops_d = overflow_drops_q + 1'b1;
@@ -263,6 +321,14 @@ module rx_top
     if (filter_error) begin
       filter_drops_d = filter_drops_q + 1'b1;
     end
+
+    if (pause_good) begin
+      pause_rx_d = pause_rx_q + 1'b1;
+    end
+
+    if (pause_valid_o && pause_ready_i) begin
+      pause_tx_d = pause_tx_q + 1'b1;
+    end
   end
 
   always_ff @(posedge eth_clk) begin
@@ -280,12 +346,16 @@ module rx_top
       pcs_drops_q       <= '0;
       undersize_drops_q <= '0;
       filter_drops_q    <= '0;
+      pause_rx_q        <= '0;
+      pause_tx_q        <= '0;
     end else if (!eth_rst) begin
       overflow_drops_q  <= overflow_drops_d;
       crc_drops_q       <= crc_drops_d;
       pcs_drops_q       <= pcs_drops_d;
       undersize_drops_q <= undersize_drops_d;
       filter_drops_q    <= filter_drops_d;
+      pause_rx_q        <= pause_rx_d;
+      pause_tx_q        <= pause_tx_d;
     end
   end
 
@@ -299,6 +369,7 @@ module rx_top
       .eth_stream_i(fifo_stream),
       .meta_i      (meta),
       .cancel_o    (fifo_cancel),
+      .used_o      (fifo_used),
       .queue_o     (queue_o),
       .m_axi       (m_axi)
   );
@@ -308,6 +379,8 @@ module rx_top
   assign pcs_drops_o       = pcs_drops_q;
   assign undersize_drops_o = undersize_drops_q;
   assign filter_drops_o    = filter_drops_q;
+  assign pause_rx_o        = pause_rx_q;
+  assign pause_tx_o        = pause_tx_q;
   assign pcs_stream_o      = pcs_stream;
   assign crc_drop_o        = crc_drop;
   assign fifo_cancel_o     = fifo_cancel;

@@ -65,6 +65,7 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_RESET_TX	     BIT(0)
 #define NIC_RESET_RX	     BIT(1)
 #define NIC_REG_TX_CHAN	     0x008
+#define NIC_REG_RX_BUSY	     0x00C
 #define NIC_REG_RSS_CTRL     0x010
 #define NIC_REG_RSS_KEY	     0x014
 #define NIC_REG_RETA	     0x03C
@@ -76,13 +77,17 @@ static inline u32 eth_desc_next_adj(dma_addr_t ring_phys, u32 count, u32 next_id
 #define NIC_FILTER_PROMISC   BIT(0)
 #define NIC_FILTER_ALLMULTI  BIT(1)
 #define NIC_MC_HASH_SHIFT    26
+#define NIC_REG_PAUSE	     0x060
+#define NIC_PAUSE_RX	     BIT(0)
+#define NIC_PAUSE_TX	     BIT(1)
 #define NIC_REG_STATUS	     0x080
 #define NIC_REG_RX_OVERFLOW  0x084
 #define NIC_REG_RX_CRC	     0x088
 #define NIC_REG_RX_PCS	     0x08C
 #define NIC_REG_RX_UNDERSIZE 0x090
 #define NIC_REG_RX_FILTER    0x094
-#define NIC_REG_RX_BUSY	     0x098
+#define NIC_REG_RX_PAUSE     0x098
+#define NIC_REG_TX_PAUSE     0x09C
 #define NIC_REG_FLOW_TUPLE   0x0A0
 #define NIC_REG_FLOW_CMD     0x0C4
 #define FLOW_CMD_CHAN_SHIFT  8

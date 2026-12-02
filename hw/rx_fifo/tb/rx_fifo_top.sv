@@ -40,6 +40,7 @@ module rx_fifo_top
       .eth_stream_i(eth_stream),
       .meta_i      (meta_i),
       .cancel_o    (cancel_o),
+      .used_o      (),
       .queue_o     (),
       .m_axi       (m_axi)
   );

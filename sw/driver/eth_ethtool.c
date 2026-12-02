@@ -362,8 +362,43 @@ static int eth_set_rxfh(struct net_device* net_dev, struct ethtool_rxfh_param* r
 	return 0;
 }
 
+static void eth_get_pauseparam(struct net_device* net_dev, struct ethtool_pauseparam* pause) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+
+	u32 ctrl = ioread32(xndev->regs + NIC_REG_PAUSE);
+	pause->autoneg = AUTONEG_DISABLE;
+	pause->rx_pause = !!(ctrl & NIC_PAUSE_RX);
+	pause->tx_pause = !!(ctrl & NIC_PAUSE_TX);
+}
+
+static int eth_set_pauseparam(struct net_device* net_dev, struct ethtool_pauseparam* pause) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+	u32 ctrl = 0;
+
+	if (pause->autoneg)
+		return -EOPNOTSUPP;
+
+	if (pause->rx_pause)
+		ctrl |= NIC_PAUSE_RX;
+	if (pause->tx_pause)
+		ctrl |= NIC_PAUSE_TX;
+	iowrite32(ctrl, xndev->regs + NIC_REG_PAUSE);
+	return 0;
+}
+
+// The tx count is PAUSE frames the rx side asked the transmitter to send
+static void eth_get_pause_stats(struct net_device* net_dev, struct ethtool_pause_stats* stats) {
+	struct net_device_priv* xndev = netdev_priv(net_dev);
+
+	stats->tx_pause_frames = ioread32(xndev->regs + NIC_REG_TX_PAUSE);
+	stats->rx_pause_frames = ioread32(xndev->regs + NIC_REG_RX_PAUSE);
+}
+
 const struct ethtool_ops eth_ethtool_ops = {
 	.get_link = ethtool_op_get_link,
+	.get_pauseparam = eth_get_pauseparam,
+	.set_pauseparam = eth_set_pauseparam,
+	.get_pause_stats = eth_get_pause_stats,
 	.get_channels = eth_get_channels,
 	.set_channels = eth_set_channels,
 	.get_rxnfc = eth_get_rxnfc,

@@ -7,6 +7,7 @@ verilog_library(
     srcs = ["tx_top_wrapper.sv"],
     visibility = ["//tools:__pkg__"],
     deps = [
+        "//hw/common/pkg:pause_pkg",
         "//hw/common/pkg:pcs_pkg",
         "//hw/rtl_utils/if:axi_stream_if",
         "//hw/tx_top/rtl:tx_top",
@@ -17,6 +18,7 @@ py_library(
     name = "tx_top_tb",
     srcs = ["tx_test_base.py"],
     deps = [
+        "//hw/common/pkg:pause_pkg_py",
         "//hw/common/pkg:tx_meta_pkg_py",
         "//hw/rx_parser/tb:parser_frames",
         "//hw/tb_utils",

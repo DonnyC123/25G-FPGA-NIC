@@ -59,3 +59,16 @@ verilog_library(
         "//hw/rtl_utils/if:tx_eth_stream_if",
     ],
 )
+
+verilog_library(
+    name = "tx_pause",
+    srcs = ["tx_pause.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:mac_filter_pkg",
+        "//hw/common/pkg:pause_pkg",
+        "//hw/common/pkg:pcs_pkg",
+        "//hw/rtl_utils:shift_reg",
+        "//hw/rtl_utils/if:tx_eth_stream_if",
+    ],
+)

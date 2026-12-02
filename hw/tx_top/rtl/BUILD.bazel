@@ -15,6 +15,7 @@ verilog_library(
     srcs = ["tx_top.sv"],
     visibility = ["//visibility:public"],
     deps = [
+        "//hw/common/pkg:pause_pkg",
         "//hw/common/pkg:pcs_pkg",
         "//hw/common/pkg:tx_meta_pkg",
         "//hw/rtl_utils:async_fifo",
@@ -25,6 +26,7 @@ verilog_library(
         "//hw/tx_csum/rtl:csum_sum",
         "//hw/tx_csum/rtl:tx_meta",
         "//hw/tx_fifo/rtl:tx_fifo_ctrl",
+        "//hw/tx_mac/rtl:tx_pause",
         "//hw/tx_pcs/rtl:tx_pcs",
         "//hw/tx_tso/rtl:tx_tso",
         ":tx_pack",

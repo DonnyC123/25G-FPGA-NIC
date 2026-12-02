@@ -13,6 +13,7 @@ from hw.tb_utils.generic_model import GenericModel
 from hw.tb_utils.generic_scoreboard import Expected, check_lossy_stream
 from hw.tb_utils.generic_test_base import GenericTestBase
 from hw.tb_utils.net.packets import add_fcs
+from hw.tb_utils.net.pause import is_pause, pause_cfg
 from hw.tb_utils.net.pcs_blocks import encode
 from hw.tb_utils.net.pcs_raw import PcsRawDriver, PcsRawItem, PcsRawSequence
 from hw.tb_utils.tb_common import initialize_tb, reset_dut
@@ -26,6 +27,8 @@ COUNTERS = (
     "pcs_drops_o",
     "undersize_drops_o",
     "filter_drops_o",
+    "pause_rx_o",
+    "pause_tx_o",
 )
 DEFAULT_RETA = [i % rss_pkg.RSS_MAX_QUEUES for i in range(rss_pkg.RETA_SIZE)]
 
@@ -45,11 +48,14 @@ class RxTopSequence(PcsRawSequence):
         self.short_good = 0
         self.short_bad = 0
         self.filtered = 0
+        self.pause = 0
         self.mac_filter = MacFilter()
 
     async def add_frame(self, frame: bytes, sof_lane: int = 0) -> None:
         if undersize(frame):
             self.short_good += 1
+        elif is_pause(frame):
+            self.pause += 1
         elif not self.mac_filter.accepts(frame):
             self.filtered += 1
         else:
@@ -87,9 +93,14 @@ class RxTopTestBase(
         self.configure(self.key, self.udp_ports_en)
         self.set_reta(self.reta)
         self.dut.filter_cfg_i.value = MacFilter().packed()
+        self.dut.pause_cfg_i.value = 0
+        self.dut.pause_ready_i.value = 1
+        self.pause_reqs: list[int] = []
+        self.paused_cycles = 0
         self.locked_cycles = 0
         self.base_drops = self.drops()
         cocotb.start_soon(self._track_lock())
+        cocotb.start_soon(self._track_pause())
 
     @classmethod
     async def start(
@@ -134,6 +145,9 @@ class RxTopTestBase(
         self.sequence.mac_filter = mac_filter
         self.dut.filter_cfg_i.value = mac_filter.packed()
 
+    def set_pause(self, rx_en: bool, tx_en: bool) -> None:
+        self.dut.pause_cfg_i.value = pause_cfg(rx_en, tx_en)
+
     def drops(self) -> dict[str, int]:
         return {name: int(getattr(self.dut, name).value) for name in COUNTERS}
 
@@ -145,6 +159,14 @@ class RxTopTestBase(
                 self.locked_cycles = 0
             elif self.dut.raw_valid_i.value == 1:
                 self.locked_cycles += 1
+
+    async def _track_pause(self) -> NoReturn:
+        while True:
+            await RisingEdge(self.dut.eth_clk)
+            await ReadOnly()
+            self.paused_cycles += int(self.dut.paused_o.value)
+            if self.dut.pause_valid_o.value and self.dut.pause_ready_i.value:
+                self.pause_reqs.append(int(self.dut.pause_quanta_o.value))
 
     async def _idle_while(self, condition: Callable[[], bool]) -> None:
         while condition():
@@ -187,11 +209,12 @@ class RxTopTestBase(
         got = [normalize(item) for item in self.monitor.items]
         dropped = check_lossy_stream(sent, got, bytes.hex)
         now = self.drops()
-        overflow, crc, pcs, short, filtered = (
+        overflow, crc, pcs, short, filtered, pause_rx, pause_tx = (
             now[name] - self.base_drops[name] for name in COUNTERS
         )
         cocotb.log.info(
-            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d, undersize %d, filter %d",
+            "delivered %d of %d frames; drops: overflow %d, crc %d, pcs %d, undersize %d, "
+            "filter %d; pause rx %d, tx %d",
             len(got),
             len(sent),
             overflow,
@@ -199,10 +222,16 @@ class RxTopTestBase(
             pcs,
             short,
             filtered,
+            pause_rx,
+            pause_tx,
         )
+        if pause_tx != len(self.pause_reqs):
+            raise AssertionError(f"{len(self.pause_reqs)} pause requests but pause_tx {pause_tx}")
         if not self.exact_drops:
             return
         seq = self.sequence
+        if pause_rx != seq.pause:
+            raise AssertionError(f"sent {seq.pause} pause frames but pause_rx {pause_rx}")
         if overflow != dropped:
             raise AssertionError(f"{dropped} frames lost but {overflow} overflow drops")
         bad = seq.bad_fcs + seq.corrupted + seq.short_good + seq.filtered

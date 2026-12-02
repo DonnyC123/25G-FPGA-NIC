@@ -2,6 +2,7 @@ module nic_regs_top
   import rss_pkg::*;
   import nic_regs_pkg::*;
   import mac_filter_pkg::mac_filter_cfg_t;
+  import pause_pkg::pause_cfg_t;
 (
   input  logic                               axi_clk,
   input  logic                               axi_rst,
@@ -38,7 +39,8 @@ module nic_regs_top
   output logic [NIC_PORTS-1:0]               tx_rst_o,
   output logic [NIC_PORTS-1:0]               rx_rst_o,
   output tx_chan_mask_t                      tx_chan_mask_o,
-  output logic [$bits(mac_filter_cfg_t)-1:0] filter_cfg_o
+  output logic [$bits(mac_filter_cfg_t)-1:0] filter_cfg_o,
+  output logic [$bits(pause_cfg_t)-1:0]      pause_cfg_o
 );
 
   axi4_lite_if s_axil ();
@@ -51,6 +53,7 @@ module nic_regs_top
   flow_cmd_t [NIC_PORTS-1:0]                            flow_cmd;
   tx_chan_mask_t [NIC_PORTS-1:0]                        tx_chan_mask;
   mac_filter_cfg_t [NIC_PORTS-1:0]                      filter_cfg;
+  pause_cfg_t [NIC_PORTS-1:0]                           pause_cfg;
 
   always_comb begin
     s_axil.awaddr  = s_axil_awaddr;
@@ -73,7 +76,7 @@ module nic_regs_top
       .eth_clk         ({NIC_PORTS{eth_clk}}),
       .eth_rst         ({NIC_PORTS{eth_rst}}),
       .status_i        ('0),
-      .rx_drops_i      ('0),
+      .rx_counters_i   ('0),
       .rx_busy_i       (rx_busy_i),
       .rss_key_o       (rss_key),
       .udp_ports_en_o  (udp_ports_en),
@@ -84,7 +87,8 @@ module nic_regs_top
       .tx_rst_o        (tx_rst_o),
       .rx_rst_o        (rx_rst_o),
       .tx_chan_mask_o  (tx_chan_mask),
-      .filter_cfg_o    (filter_cfg)
+      .filter_cfg_o    (filter_cfg),
+      .pause_cfg_o     (pause_cfg)
   );
 
   always_comb begin
@@ -104,6 +108,7 @@ module nic_regs_top
     flow_cmd_o       = flow_cmd[0];
     tx_chan_mask_o   = tx_chan_mask[0];
     filter_cfg_o     = filter_cfg[0];
+    pause_cfg_o      = pause_cfg[0];
   end
 
 endmodule

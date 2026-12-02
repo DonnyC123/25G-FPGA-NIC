@@ -10,6 +10,7 @@ from hw.tb_utils.axi_stream import (
     AxiStreamSequence,
 )
 from hw.tb_utils.generic_test_base import GenericTestBase
+from hw.tb_utils.net.pause import pause_frame, pause_req
 from hw.tb_utils.net.pcs_raw import PcsRawMonitor
 from hw.tb_utils.net.tx_frame_model import TxFrameModel
 from hw.tb_utils.random_utils import random_frame
@@ -49,6 +50,9 @@ class TxTestBase(
             model=TxTopModel,
         )
         self.max_frame = (int(dut.FIFO_DEPTH.value) - 1) * AXI_WORD_BYTES - 1
+        dut.paused_i.value = 0
+        dut.pause_valid_i.value = 0
+        dut.pause_req_i.value = 0
 
     @classmethod
     async def start(cls, dut, periods_ps: dict[str, int] | None = None) -> Self:
@@ -61,6 +65,14 @@ class TxTestBase(
     async def send_tso(self, payload_len: int, mss: int, **kwargs) -> None:
         frame, l3_pos = super_frame(payload_len, **kwargs)
         await self.sequence.add_frame(tso_meta(frame, l3_pos, mss).pack() + frame)
+
+    async def request_pause(self, src: bytes, quanta: int) -> None:
+        await RisingEdge(self.dut.eth_clk)
+        self.dut.pause_req_i.value = pause_req(src, quanta)
+        self.dut.pause_valid_i.value = 1
+        await RisingEdge(self.dut.eth_clk)
+        self.dut.pause_valid_i.value = 0
+        self.model.items.append(pause_frame(src, quanta))
 
     def random_frame(self, high: int) -> bytes:
         return random_frame(1, min(high, self.max_frame))

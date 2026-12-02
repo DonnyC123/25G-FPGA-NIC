@@ -2,7 +2,8 @@ module rx_fifo_ctrl
   import pcs_pkg::*;
   import rx_meta_pkg::*;
 #(
-  parameter int FIFO_DEPTH = 64
+  parameter  int FIFO_DEPTH = 64,
+  localparam int USED_W     = $clog2(FIFO_DEPTH) + 1
 ) (
   input  logic                                     s_clk,
   input  logic                                     s_rst,
@@ -11,6 +12,7 @@ module rx_fifo_ctrl
   input  rx_eth_stream_t                           eth_stream_i,
   input  rx_meta_t                                 meta_i,
   output logic                                     cancel_o,
+  output logic                [USED_W-1:0]         used_o,
   output logic                [RX_META_BYTE_W-1:0] queue_o,
          axi_stream_if.master                      m_axi
 );
@@ -78,6 +80,7 @@ module rx_fifo_ctrl
       .commit_i    (commit_data),
       .revert_i    (revert_data),
       .full_o      (fifo_full),
+      .used_o      (used_o),
       .data_o      (fifo_data),
       .last_bytes_o(fifo_last_bytes),
       .last_o      (fifo_last),

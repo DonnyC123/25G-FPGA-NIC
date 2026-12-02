@@ -3,7 +3,8 @@ module async_packet_fifo #(
   parameter  int RD_DATA_W       = 256,
   parameter  int FIFO_DEPTH      = 64,
   localparam int WR_LAST_BYTES_W = $clog2(WR_DATA_W / 8),
-  localparam int RD_LAST_BYTES_W = $clog2(RD_DATA_W / 8)
+  localparam int RD_LAST_BYTES_W = $clog2(RD_DATA_W / 8),
+  localparam int USED_W          = $clog2(FIFO_DEPTH) + 1
 ) (
   input  logic                       wr_clk,
   input  logic                       wr_rst,
@@ -16,6 +17,7 @@ module async_packet_fifo #(
   input  logic                       commit_i,
   input  logic                       revert_i,
   output logic                       full_o,
+  output logic [USED_W-1:0]          used_o,
 
   output logic [RD_DATA_W-1:0]       data_o,
   output logic [RD_LAST_BYTES_W-1:0] last_bytes_o,
@@ -46,6 +48,12 @@ module async_packet_fifo #(
 
   function automatic addr_t bin_to_gray(input addr_t bin);
     bin_to_gray = bin ^ (bin >> 1);
+  endfunction
+
+  function automatic addr_t gray_to_bin(input addr_t gray);
+    for (int i = 0; i < $bits(addr_t); i++) begin
+      gray_to_bin[i] = ^(gray >> i);
+    end
   endfunction
 
   if (FIFO_DEPTH < 2 || (FIFO_DEPTH & (FIFO_DEPTH - 1)) != 0) begin : g_depth_check
@@ -88,6 +96,10 @@ module async_packet_fifo #(
   addr_t                      rd_addr_gray_q;
   addr_t                      commit_addr_sync  [SYNC_DEPTH];
   addr_t                      rd_addr_sync      [SYNC_DEPTH];
+  addr_t                      rd_addr_bin_d;
+  addr_t                      rd_addr_bin_q;
+  logic       [USED_W-1:0]    used_d;
+  logic       [USED_W-1:0]    used_q;
 
   fifo_meta_t                 rd_meta_q;
   logic       [RD_DATA_W-1:0] rd_data_q;
@@ -158,6 +170,16 @@ module async_packet_fifo #(
       commit_addr_gray_q <= bin_to_gray(commit_addr_d);
       full_q             <= full_d;
     end
+  end
+
+  always_comb begin
+    rd_addr_bin_d = gray_to_bin(rd_addr_sync[SYNC_DEPTH-1]);
+    used_d        = wr_addr_q - rd_addr_bin_q;
+  end
+
+  always_ff @(posedge wr_clk) begin
+    rd_addr_bin_q <= rd_addr_bin_d;
+    used_q        <= used_d;
   end
 
   always_ff @(posedge rd_clk) begin
@@ -232,6 +254,7 @@ module async_packet_fifo #(
 
   always_comb begin
     full_o       = full_q;
+    used_o       = used_q;
     valid_o      = !empty;
     data_o       = rd_data_q;
     last_bytes_o = RD_LAST_BYTES_W'(rd_meta_q.last_bytes);

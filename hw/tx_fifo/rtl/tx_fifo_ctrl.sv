@@ -62,6 +62,7 @@ module tx_fifo_ctrl #(
       .commit_i    (commit_data),
       .revert_i    (1'b0),
       .full_o      (fifo_full),
+      .used_o      (),
       .data_o      (fifo_out[FIFO_OUT_W-1-:tx_stream_o.DATA_W]),
       .last_bytes_o(fifo_out[1+:tx_stream_o.LAST_BYTES_W]),
       .last_o      (fifo_out[0]),

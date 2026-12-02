@@ -3,6 +3,7 @@ module nic_top
   import nic_regs_pkg::*;
   import rx_meta_pkg::RX_META_BYTE_W;
   import mac_filter_pkg::mac_filter_cfg_t;
+  import pause_pkg::*;
 #(
   parameter int SCRAMBLER_BYPASS = 0
 ) (
@@ -121,8 +122,9 @@ module nic_top
   logic [NIC_PORTS-1:0]                 rx_bitslip;
   logic [NIC_PORTS-1:0]                 rx_watchdog_rst;
 
-  rx_drops_t   [NIC_PORTS-1:0]          rx_drops;
+  rx_counters_t [NIC_PORTS-1:0]         rx_counters;
   mac_filter_cfg_t [NIC_PORTS-1:0]      filter_cfg;
+  pause_cfg_t  [NIC_PORTS-1:0]          pause_cfg;
   nic_status_t [NIC_PORTS-1:0]          status;
   logic [NIC_PORTS-1:0]                 sfp_mod_def0;
   logic [NIC_PORTS-1:0]                 sfp_los;
@@ -356,7 +358,7 @@ module nic_top
       .eth_clk         (rx_usrclk),
       .eth_rst         (cfg_eth_rst),
       .status_i        (status),
-      .rx_drops_i      (rx_drops),
+      .rx_counters_i   (rx_counters),
       .rx_busy_i       (rx_busy),
       .rss_key_o       (rss_key),
       .udp_ports_en_o  (udp_ports_en),
@@ -367,7 +369,8 @@ module nic_top
       .tx_rst_o        (tx_soft_rst),
       .rx_rst_o        (rx_soft_rst),
       .tx_chan_mask_o  (tx_chan_mask),
-      .filter_cfg_o    (filter_cfg)
+      .filter_cfg_o    (filter_cfg),
+      .pause_cfg_o     (pause_cfg)
   );
 
   for (genvar c = 0; c < NIC_TX_CHANNELS; c++) begin : g_h2c
@@ -457,6 +460,13 @@ module nic_top
     logic [1:0] link_rst_sync [2];
     logic       rx_link_rst_sync;
     logic       tx_link_rst_sync;
+
+    logic                      rx_paused;
+    logic                      rx_pause_valid;
+    logic                      rx_pause_ready;
+    logic [PAUSE_QUANTA_W-1:0] rx_pause_quanta;
+    logic                      tx_pause_valid;
+    pause_req_t                tx_pause_req;
 
     always_comb begin
       rx_ready    = rx_reset_done[p] && rx_userclk_active[p] && gt_powergood[p];
@@ -551,13 +561,20 @@ module nic_top
         .flow_cmd_valid_i (flow_cmd_valid[p]),
         .flow_cmd_i       (flow_cmd[p]),
         .filter_cfg_i     (filter_cfg[p]),
-        .locked_o        (rx_locked[p]),
+        .pause_cfg_i      (pause_cfg[p]),
+        .paused_o         (rx_paused),
+        .pause_valid_o    (rx_pause_valid),
+        .pause_ready_i    (rx_pause_ready),
+        .pause_quanta_o   (rx_pause_quanta),
+        .locked_o         (rx_locked[p]),
         .bitslip_o        (rx_bitslip[p]),
-        .overflow_drops_o (rx_drops[p].overflow),
-        .crc_drops_o      (rx_drops[p].crc),
-        .pcs_drops_o      (rx_drops[p].pcs),
-        .undersize_drops_o(rx_drops[p].undersize),
-        .filter_drops_o   (rx_drops[p].filter),
+        .overflow_drops_o (rx_counters[p].overflow),
+        .crc_drops_o      (rx_counters[p].crc),
+        .pcs_drops_o      (rx_counters[p].pcs),
+        .undersize_drops_o(rx_counters[p].undersize),
+        .filter_drops_o   (rx_counters[p].filter),
+        .pause_rx_o       (rx_counters[p].pause_rx),
+        .pause_tx_o       (rx_counters[p].pause_tx),
         .pcs_stream_o     (),
         .crc_drop_o       (),
         .fifo_cancel_o    (),
@@ -565,17 +582,34 @@ module nic_top
         .m_axi            (rx_axi_stream[p])
     );
 
+    handshake_cdc #(
+        .DATA_W($bits(pause_req_t))
+    ) pause_cdc_inst (
+        .src_clk    (rx_usrclk[p]),
+        .src_rst    (rx_eth_rst[p]),
+        .src_data_i ({filter_cfg[p].addr, rx_pause_quanta}),
+        .src_valid_i(rx_pause_valid),
+        .src_ready_o(rx_pause_ready),
+        .dst_clk    (tx_usrclk[p]),
+        .dst_rst    (tx_eth_rst[p]),
+        .dst_data_o (tx_pause_req),
+        .dst_valid_o(tx_pause_valid)
+    );
+
     tx_top #(
         .FIFO_DEPTH      (512),
         .SCRAMBLER_BYPASS(SCRAMBLER_BYPASS)
     ) tx_top_inst (
-        .axi_clk    (axi_aclk),
-        .axi_rst    (tx_axi_rst[p]),
-        .eth_clk    (tx_usrclk[p]),
-        .eth_rst    (tx_eth_rst[p]),
-        .s_axi      (tx_axi_stream[p]),
-        .raw_data_o (gt_tx_data[p]),
-        .raw_valid_o()
+        .axi_clk      (axi_aclk),
+        .axi_rst      (tx_axi_rst[p]),
+        .eth_clk      (tx_usrclk[p]),
+        .eth_rst      (tx_eth_rst[p]),
+        .s_axi        (tx_axi_stream[p]),
+        .paused_i     (rx_paused),
+        .pause_valid_i(tx_pause_valid),
+        .pause_req_i  (tx_pause_req),
+        .raw_data_o   (gt_tx_data[p]),
+        .raw_valid_o  ()
     );
   end
 

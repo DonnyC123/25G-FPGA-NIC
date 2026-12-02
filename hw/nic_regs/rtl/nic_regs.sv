@@ -2,6 +2,7 @@ module nic_regs
   import rss_pkg::*;
   import nic_regs_pkg::*;
   import mac_filter_pkg::*;
+  import pause_pkg::pause_cfg_t;
 (
   input  logic                                                              axi_clk,
   input  logic                                                              axi_rst,
@@ -10,7 +11,7 @@ module nic_regs
   input  logic              [NIC_PORTS-1:0]                                 eth_clk,
   input  logic              [NIC_PORTS-1:0]                                 eth_rst,
   input  nic_status_t       [NIC_PORTS-1:0]                                 status_i,
-  input  rx_drops_t         [NIC_PORTS-1:0]                                 rx_drops_i,
+  input  rx_counters_t      [NIC_PORTS-1:0]                                 rx_counters_i,
   input  logic              [NIC_PORTS-1:0]                                 rx_busy_i,
   output logic              [NIC_PORTS-1:0][RSS_KEY_W-1:0]                  rss_key_o,
   output logic              [NIC_PORTS-1:0]                                 udp_ports_en_o,
@@ -21,19 +22,20 @@ module nic_regs
   output logic              [NIC_PORTS-1:0]                                 tx_rst_o,
   output logic              [NIC_PORTS-1:0]                                 rx_rst_o,
   output tx_chan_mask_t     [NIC_PORTS-1:0]                                 tx_chan_mask_o,
-  output mac_filter_cfg_t   [NIC_PORTS-1:0]                                 filter_cfg_o
+  output mac_filter_cfg_t   [NIC_PORTS-1:0]                                 filter_cfg_o,
+  output pause_cfg_t        [NIC_PORTS-1:0]                                 pause_cfg_o
 );
 
-  localparam int                        SLOT_W       = $clog2(RX_CFG_WORDS);
-  localparam int                        DROPS_SLOT_W = $clog2(RX_DROPS_WORDS);
-  localparam int                        TUPLE_SLOT_W = $clog2(FLOW_TUPLE_WORDS);
+  localparam int                        SLOT_W          = $clog2(RX_CFG_WORDS);
+  localparam int                        COUNTERS_SLOT_W = $clog2(RX_COUNTERS_WORDS);
+  localparam int                        TUPLE_SLOT_W    = $clog2(FLOW_TUPLE_WORDS);
 
   localparam logic [NIC_REGS_IDX_W-1:0] VERSION_IDX  = NIC_REGS_IDX_W'(REG_VERSION_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] RESET_IDX    = NIC_REGS_IDX_W'(REG_RESET_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] TX_CHAN_IDX  = NIC_REGS_IDX_W'(REG_TX_CHAN_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] CFG_IDX      = NIC_REGS_IDX_W'(REG_RSS_CTRL_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] STATUS_IDX   = NIC_REGS_IDX_W'(REG_STATUS_OFF / NIC_REGS_WORD_BYTES);
-  localparam logic [NIC_REGS_IDX_W-1:0] DROPS_IDX    = NIC_REGS_IDX_W'(REG_RX_DROPS_OFF / NIC_REGS_WORD_BYTES);
+  localparam logic [NIC_REGS_IDX_W-1:0] COUNTERS_IDX = NIC_REGS_IDX_W'(REG_RX_COUNTERS_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] BUSY_IDX     = NIC_REGS_IDX_W'(REG_RX_BUSY_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] TUPLE_IDX    = NIC_REGS_IDX_W'(REG_FLOW_TUPLE_OFF / NIC_REGS_WORD_BYTES);
   localparam logic [NIC_REGS_IDX_W-1:0] CMD_IDX      = NIC_REGS_IDX_W'(REG_FLOW_CMD_OFF / NIC_REGS_WORD_BYTES);
@@ -45,6 +47,7 @@ module nic_regs
   end
 
   localparam rx_cfg_regs_t RESET_REGS = '{
+      pause: NIC_REGS_DATA_W'((1 << PAUSE_RX_BIT) | (1 << PAUSE_TX_BIT)),
       filter: NIC_REGS_DATA_W'(1 << FILTER_PROMISC_BIT),
       mc_hash: '0,
       mac: '0,
@@ -95,8 +98,8 @@ module nic_regs
   logic      [NIC_REGS_IDX_W-1:0]      rd_slot;
   logic                                wr_cfg;
   logic                                rd_cfg;
-  logic      [NIC_REGS_IDX_W-1:0]      rd_drops_slot;
-  logic                                rd_drops;
+  logic      [NIC_REGS_IDX_W-1:0]      rd_counters_slot;
+  logic                                rd_counters;
   logic      [NIC_REGS_IDX_W-1:0]      wr_tuple_slot;
   logic      [NIC_REGS_IDX_W-1:0]      rd_tuple_slot;
   logic                                wr_tuple;
@@ -122,10 +125,10 @@ module nic_regs
   tx_chan_mask_t [NIC_PORTS-1:0]       tx_chan_q;
 
   nic_status_t     [NIC_PORTS-1:0]     status_axi;
-  rx_drops_t       [NIC_PORTS-1:0]     drops_axi;
-  logic            [NIC_PORTS-1:0]     drops_valid;
-  rx_drops_words_t [NIC_PORTS-1:0]     drops_d;
-  rx_drops_words_t [NIC_PORTS-1:0]     drops_q;
+  rx_counters_t       [NIC_PORTS-1:0]  counters_axi;
+  logic               [NIC_PORTS-1:0]  counters_valid;
+  rx_counters_words_t [NIC_PORTS-1:0]  counters_d;
+  rx_counters_words_t [NIC_PORTS-1:0]  counters_q;
 
   flow_tuple_words_t [NIC_PORTS-1:0]   tuple_d;
   flow_tuple_words_t [NIC_PORTS-1:0]   tuple_q;
@@ -156,8 +159,8 @@ module nic_regs
     rd_slot    = rd_idx - CFG_IDX;
     wr_cfg     = wr_port_ok && wr_slot < NIC_REGS_IDX_W'(RX_CFG_WORDS);
     rd_cfg     = rd_port_ok && rd_slot < NIC_REGS_IDX_W'(RX_CFG_WORDS);
-    rd_drops_slot = rd_idx - DROPS_IDX;
-    rd_drops      = rd_port_ok && rd_drops_slot < NIC_REGS_IDX_W'(RX_DROPS_WORDS);
+    rd_counters_slot = rd_idx - COUNTERS_IDX;
+    rd_counters      = rd_port_ok && rd_counters_slot < NIC_REGS_IDX_W'(RX_COUNTERS_WORDS);
     wr_tuple_slot = wr_idx - TUPLE_IDX;
     rd_tuple_slot = rd_idx - TUPLE_IDX;
     wr_tuple      = wr_port_ok && wr_tuple_slot < NIC_REGS_IDX_W'(FLOW_TUPLE_WORDS);
@@ -189,8 +192,8 @@ module nic_regs
     if (rd_port_ok && rd_idx == STATUS_IDX) begin
       rd_data = NIC_REGS_DATA_W'(status_axi[rd_port]);
     end
-    if (rd_drops) begin
-      rd_data = drops_q[rd_port][rd_drops_slot[DROPS_SLOT_W-1:0]];
+    if (rd_counters) begin
+      rd_data = counters_q[rd_port][rd_counters_slot[COUNTERS_SLOT_W-1:0]];
     end
     if (rd_port_ok && rd_idx == BUSY_IDX) begin
       rd_data = NIC_REGS_DATA_W'(rx_busy_i[rd_port]);
@@ -220,13 +223,13 @@ module nic_regs
   always_comb begin
     cfg_d   = cfg_q;
     dirty_d    = dirty_q & ~send;
-    drops_d    = drops_q;
+    counters_d = counters_q;
     port_rst_d = port_rst_q;
     tx_chan_d  = tx_chan_q;
 
     for (int p = 0; p < NIC_PORTS; p++) begin
-      if (drops_valid[p]) begin
-        drops_d[p] = drops_axi[p];
+      if (counters_valid[p]) begin
+        counters_d[p] = counters_axi[p];
       end
     end
 
@@ -272,7 +275,7 @@ module nic_regs
         tx_chan_q[p]  <= tx_chan_mask_t'(1 << p);
       end
       dirty_q       <= '1;
-      drops_q       <= '0;
+      counters_q    <= '0;
       port_rst_q    <= '0;
       tuple_q       <= '0;
       cmd_pending_q <= '0;
@@ -281,7 +284,7 @@ module nic_regs
     end else begin
       cfg_q         <= cfg_d;
       dirty_q       <= dirty_d;
-      drops_q       <= drops_d;
+      counters_q    <= counters_d;
       port_rst_q    <= port_rst_d;
       tx_chan_q     <= tx_chan_d;
       tuple_q       <= tuple_d;
@@ -317,17 +320,17 @@ module nic_regs
     assign status_axi[p] = status_sync[1];
 
     handshake_cdc #(
-        .DATA_W($bits(rx_drops_t))
-    ) drops_handshake_cdc_inst (
+        .DATA_W($bits(rx_counters_t))
+    ) counters_handshake_cdc_inst (
         .src_clk    (eth_clk[p]),
         .src_rst    (eth_rst[p]),
-        .src_data_i (rx_drops_i[p]),
+        .src_data_i (rx_counters_i[p]),
         .src_valid_i(1'b1),
         .src_ready_o(),
         .dst_clk    (axi_clk),
         .dst_rst    (axi_rst),
-        .dst_data_o (drops_axi[p]),
-        .dst_valid_o(drops_valid[p])
+        .dst_data_o (counters_axi[p]),
+        .dst_valid_o(counters_valid[p])
     );
 
     handshake_cdc #(
@@ -378,6 +381,9 @@ module nic_regs
       filter_cfg_o[p].mc_hash  = eth_regs_q.mc_hash;
       filter_cfg_o[p].promisc  = eth_regs_q.filter[FILTER_PROMISC_BIT];
       filter_cfg_o[p].allmulti = eth_regs_q.filter[FILTER_ALLMULTI_BIT];
+
+      pause_cfg_o[p].rx_en = eth_regs_q.pause[PAUSE_RX_BIT];
+      pause_cfg_o[p].tx_en = eth_regs_q.pause[PAUSE_TX_BIT];
     end
   end
 

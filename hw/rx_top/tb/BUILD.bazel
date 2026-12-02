@@ -9,6 +9,7 @@ verilog_library(
     deps = [
         "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:parser_pkg",
+        "//hw/common/pkg:pause_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/rtl_utils/if:axi_stream_if",
         "//hw/rx_top/rtl:rx_top",
@@ -24,6 +25,7 @@ py_library(
     deps = [
         "//hw/common/pkg:mac_filter_pkg_py",
         "//hw/common/pkg:parser_pkg_py",
+        "//hw/common/pkg:pause_pkg_py",
         "//hw/common/pkg:pcs_pkg_py",
         "//hw/common/pkg:rss_pkg_py",
         "//hw/common/pkg:rx_meta_pkg_py",

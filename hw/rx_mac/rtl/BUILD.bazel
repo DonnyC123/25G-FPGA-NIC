@@ -21,3 +21,21 @@ verilog_library(
         "//hw/common/pkg:pcs_pkg",
     ],
 )
+
+verilog_library(
+    name = "pause_detect",
+    srcs = ["pause_detect.sv"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hw/common/pkg:mac_filter_pkg",
+        "//hw/common/pkg:pause_pkg",
+        "//hw/common/pkg:pcs_pkg",
+    ],
+)
+
+verilog_library(
+    name = "pause_ctrl",
+    srcs = ["pause_ctrl.sv"],
+    visibility = ["//visibility:public"],
+    deps = ["//hw/common/pkg:pause_pkg"],
+)

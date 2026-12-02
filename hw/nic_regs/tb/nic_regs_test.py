@@ -10,9 +10,9 @@ RETA_OFFSETS = [regs.REG_RETA_OFF + WORD_BYTES * k for k in range(regs.RETA_WORD
 FILTER_OFFSETS = (
     [regs.REG_MAC_OFF + WORD_BYTES * k for k in range(regs.MAC_WORDS)]
     + [regs.REG_MC_HASH_OFF + WORD_BYTES * k for k in range(regs.MC_HASH_WORDS)]
-    + [regs.REG_FILTER_OFF]
+    + [regs.REG_FILTER_OFF, regs.REG_PAUSE_OFF]
 )
-UNMAPPED_OFFSETS = [0x00C, 0x060, 0x070, 0x100, 0xFFC]
+UNMAPPED_OFFSETS = [0x064, 0x070, 0x100, 0xFFC]
 SLOW_ETH_PERIOD_PS = 20000
 
 

@@ -8,6 +8,7 @@ verilog_library(
     deps = [
         "//hw/common/pkg:mac_filter_pkg",
         "//hw/common/pkg:nic_regs_pkg",
+        "//hw/common/pkg:pause_pkg",
         "//hw/common/pkg:rss_pkg",
         "//hw/nic_regs/rtl:nic_regs",
         "//hw/rtl_utils/if:axi4_lite_if",
@@ -20,6 +21,7 @@ py_library(
     deps = [
         "//hw/common/pkg:mac_filter_pkg_py",
         "//hw/common/pkg:nic_regs_pkg_py",
+        "//hw/common/pkg:pause_pkg_py",
         "//hw/common/pkg:rss_pkg_py",
         "//hw/tb_utils",
         "//tools/cocotb",
