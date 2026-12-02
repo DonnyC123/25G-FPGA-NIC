@@ -1,0 +1,86 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+COPTS = ["-std=c++20"]
+
+HW_TESTS = [
+    "build_mode.hpp",
+    "control_test.cpp",
+    "datapath_test.cpp",
+    "main.cpp",
+    "offload_test.cpp",
+    "perf_test.cpp",
+    "steering_test.cpp",
+    "stress_test.cpp",
+]
+
+HW_TAGS = [
+    "exclusive",
+    "external",
+    "local",
+    "manual",
+]
+
+cc_library(
+    name = "frame",
+    srcs = ["frame.cpp"],
+    hdrs = ["frame.hpp"],
+    copts = COPTS,
+)
+
+cc_test(
+    name = "frame_test",
+    srcs = ["frame_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":frame",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "hwtest",
+    srcs = [
+        "env.cpp",
+        "link.cpp",
+        "sys.cpp",
+        "traffic.cpp",
+    ],
+    hdrs = [
+        "env.hpp",
+        "link.hpp",
+        "sys.hpp",
+        "traffic.hpp",
+    ],
+    copts = COPTS,
+    linkopts = ["-pthread"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":frame",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_test(
+    name = "nic_hw_pair",
+    srcs = HW_TESTS + ["pair_test.cpp"],
+    args = ["--ko=$(rootpath //sw/driver:eth_xdma)"],
+    copts = COPTS,
+    data = ["//sw/driver:eth_xdma"],
+    local_defines = ["HWTEST_PAIR=1"],
+    tags = HW_TAGS,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":hwtest"],
+)
+
+cc_test(
+    name = "nic_hw_peer",
+    srcs = HW_TESTS + ["peer_test.cpp"],
+    args = ["--ko=$(rootpath //sw/driver:eth_xdma)"],
+    copts = COPTS,
+    data = ["//sw/driver:eth_xdma"],
+    local_defines = ["HWTEST_PAIR=0"],
+    tags = HW_TAGS,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":hwtest"],
+)

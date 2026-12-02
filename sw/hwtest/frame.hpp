@@ -32,6 +32,8 @@ struct Flow {
   IpAddr dst{};
   std::uint16_t sport = 0;
   std::uint16_t dport = 0;
+
+  friend bool operator==(const Flow&, const Flow&) = default;
 };
 
 struct IpView {

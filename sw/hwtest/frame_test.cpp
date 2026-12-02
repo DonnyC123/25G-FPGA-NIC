@@ -1,6 +1,6 @@
-#include <gtest/gtest.h>
-
 #include "frame.hpp"
+
+#include <gtest/gtest.h>
 
 namespace hwtest {
 namespace {
@@ -28,8 +28,8 @@ constexpr std::array<MsVector, 8> ms_vectors = {{
     {"153.39.163.191", 44251, "202.188.127.2", 1303, 0x5D1809C5, 0x10E828A2},
     {"3ffe:2501:200:1fff::7", 2794, "3ffe:2501:200:3::1", 1766, 0x2CC18CD5, 0x40207D3D},
     {"3ffe:501:8::260:97ff:fe40:efab", 14230, "ff02::1", 4739, 0x0F0C461C, 0xDDE51BBF},
-    {"3ffe:1900:4545:3:200:f8ff:fe21:67cf", 44251, "fe80::200:f8ff:fe21:67cf", 38024,
-     0x4B61E985, 0x02D1FEEF},
+    {"3ffe:1900:4545:3:200:f8ff:fe21:67cf", 44251, "fe80::200:f8ff:fe21:67cf", 38024, 0x4B61E985,
+     0x02D1FEEF},
 }};
 
 TEST(Toeplitz, MicrosoftVectors) {
