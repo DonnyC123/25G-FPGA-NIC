@@ -122,7 +122,7 @@ def read_ports() -> tuple[str, str] | None:
 def ports(cfg: Config) -> None:
     script = (
         "for i in /sys/class/net/*; do d=$(readlink $i/device/driver) || continue; "
-        "echo $(basename $i) $(basename $d) $(cat $i/carrier 2>/dev/null || echo 0); done"
+        "echo $(basename $i) $(basename $d) $(cat $i/carrier 2>/dev/null || echo down); done"
     )
     pair = " → ".join(NAMES.get(i, i) for i in read_ports() or cfg.ifs)
     print(f"\n{BOLD}Ports{RESET}  {GREY}(saved pair: {pair}){RESET}")
@@ -133,7 +133,7 @@ def ports(cfg: Config) -> None:
             if driver not in QUEUE_IRQ:
                 continue
             role = {cfg.ifs[0]: "p0 sender", cfg.ifs[1]: "p1 receiver"}.get(name, "")
-            link = f"{GREEN}link up{RESET}" if carrier == "1" else f"{RED}no link{RESET}"
+            link = {"1": f"{GREEN}link up{RESET}", "down": f"{GREY}down   {RESET}"}.get(carrier, f"{RED}no link{RESET}")
             print(f"  {BOLD}{pad(NAMES.get(name, ''), 6)}{RESET} {pad(name, 10)} {pad(driver, 8)} {pad(ns or 'root', 6)} "
                   f"{link}  {CYAN}{role}{RESET}")
     print(f"\n {GREY}switch: sudo python3 sw/demo/nicdemo.py setup --p0 fpga0 --p1 nic0  (any of {', '.join(ALIASES)}){RESET}\n")
