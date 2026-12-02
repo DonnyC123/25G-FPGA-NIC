@@ -306,9 +306,14 @@ int rx_napi_poll(struct napi_struct* napi, int weight) {
 	if (rv_refill)
 		return weight;
 
-	if (packets_processed < weight && napi_complete_done(napi, packets_processed))
+	if (packets_processed < weight && napi_complete_done(napi, packets_processed)) {
 		write_register(XDMA_CTRL_IE_DESC_COMPLETED, &regs->interrupt_enable_mask_w1s,
 			       (unsigned long)&regs->interrupt_enable_mask_w1s - (unsigned long)regs);
+
+		// A frame that landed while masked raised no new interrupt
+		if (READ_ONCE(rx_ring->hw_res_ring_virt[rx_ring->driver_ci].status))
+			napi_schedule(napi);
+	}
 
 	return packets_processed;
 }
