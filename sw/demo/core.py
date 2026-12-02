@@ -396,10 +396,9 @@ class Ctx:
 
     def iperf_server(self, port: int, cpu: int | None = None) -> subprocess.Popen:
         argv = ["iperf3", "-s", "-p", str(port)]
-        if cpu is not None:
-            argv += ["-A", str(cpu)]
-        proc = self.spawn(argv, p=1)
-        self.log.append(f"{self.cfg.ns[1] or 'host'}$ {' '.join(argv)}")
+        proc = self.spawn(argv, p=1, cpu=cpu)
+        pin = f"taskset -c {cpu} " if cpu is not None else ""
+        self.log.append(f"{self.cfg.ns[1] or 'host'}$ {pin}{' '.join(argv)}")
         time.sleep(0.7)
         self.check_alive(proc, "iperf3 server")
         return proc
@@ -408,10 +407,9 @@ class Ctx:
         self, port: int, extra: Sequence[str] = (), cpu: int | None = None, dst: str | None = None, secs: int = 3600
     ) -> subprocess.Popen:
         argv = ["iperf3", "-c", dst or self.cfg.ips[1], "-p", str(port), "-t", str(secs), "-i", "0", *extra]
-        if cpu is not None:
-            argv += ["-A", str(cpu)]
-        proc = self.spawn(argv)
-        self.log.append("host$ " + " ".join(argv))
+        proc = self.spawn(argv, cpu=cpu)
+        pin = f"taskset -c {cpu} " if cpu is not None else ""
+        self.log.append(f"host$ {pin}{' '.join(argv)}")
         return proc
 
     def begin(self, title: str, phases: int) -> None:
