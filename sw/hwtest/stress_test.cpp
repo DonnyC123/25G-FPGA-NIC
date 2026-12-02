@@ -15,6 +15,15 @@ using StressTest = HwTest;
 inline constexpr std::chrono::seconds churn_time{60};
 inline constexpr std::chrono::seconds recovery_time{130};
 
+std::string chan_masks() {
+  const UserBar* bar = env().bar();
+  if (!bar) return "";
+  char text[64];
+  std::snprintf(text, sizeof(text), " (tx_chan 0x%x/0x%x)", bar->read(0, nic_reg_tx_chan),
+                bar->read(1, nic_reg_tx_chan));
+  return text;
+}
+
 std::string churn(const Port& port, int step, std::mt19937& gen) {
   switch (step % 6) {
     case 0: {
@@ -23,7 +32,7 @@ std::string churn(const Port& port, int step, std::mt19937& gen) {
       const std::uint32_t n =
           1 + static_cast<std::uint32_t>(gen() % get_channels(port).max_combined);
       EXPECT_EQ(set_channels(port, n), 0);
-      return port.name + " channels " + std::to_string(n);
+      return port.name + " channels " + std::to_string(n) + chan_masks();
     }
     case 1: {
       const std::uint32_t mtu = link_state(port).mtu == default_mtu ? jumbo_mtu : default_mtu;
@@ -107,6 +116,7 @@ TEST_F(StressTest, ReconfigureUnderTraffic) {
   std::string recent;
   for (std::size_t i = actions.size() > 5 ? actions.size() - 5 : 0; i < actions.size(); i++)
     recent += "\n  step " + std::to_string(i) + ": " + actions[i];
+  recent += "\n  at restore:" + chan_masks();
   env().restore();
   ASSERT_TRUE(env().settle()) << "link dead after restore; last churn steps:" << recent;
   const std::vector<std::uint64_t> mark = progress(forward, reverse);
