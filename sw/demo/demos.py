@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sys
+import zlib
 from dataclasses import dataclass
 from typing import Callable
 
@@ -661,12 +662,18 @@ def demo_channels(ctx: Ctx) -> None:
         )
 
 
+def mc_bin(mac: str) -> int:
+    return (zlib.crc32(bytes.fromhex(mac.replace(":", ""))) ^ 0xFFFFFFFF) >> 26
+
+
 def demo_filter(ctx: Ctx) -> None:
     a = ctx.args
     p0, p1 = ctx.ifname(0), ctx.ifname(1)
     mac1 = ctx.port_file(1, f"/sys/class/net/{p1}/address")
     stranger = "02:00:00:de:ad:01"
-    mcast = "01:00:5e:01:01:01"
+    joined = re.findall(r"link\s+([0-9a-f:]{17})", ctx.sh(f"ip maddr show dev {p1}", 1, show=False))
+    used = {mc_bin(m) for m in joined}
+    mcast = next(m for m in (f"01:00:5e:01:01:{i:02x}" for i in range(1, 256)) if mc_bin(m) not in used)
     ctx.begin("MAC address filtering in hardware", 5)
     ctx.intro(
         ctx.title,
@@ -732,7 +739,8 @@ def demo_filter(ctx: Ctx) -> None:
         (f"Unicast to a stranger {stranger}", "stranger", "dropped in hardware, the host never sees them", [send(stranger)]),
         ("Same stranger, promiscuous mode on", "stranger + promisc", "now delivered to the host",
          [promisc(True), send(stranger)]),
-        (f"Multicast {mcast}, group not joined", "mcast, not joined", "hash bit clear → dropped",
+        (f"Multicast {mcast}, group not joined", "mcast, not joined",
+         f"hash bin {mc_bin(mcast)} clear (joined groups use bins {sorted(used)}) → dropped",
          [promisc(False), send(mcast)]),
         ("Multicast after ip maddr add", "mcast, joined", "driver sets the hash bit → delivered", [join, send(mcast)]),
     ]
