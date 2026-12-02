@@ -396,6 +396,9 @@ static bool kmsg_flagged(int level, const std::string& msg, const std::vector<st
     if (msg.find(marker) != std::string::npos) return true;
   }
   if (level > 4) return false;
+  for (const char* expected : {"mtu greater than device maximum", "mtu less than device minimum"}) {
+    if (msg.find(expected) != std::string::npos) return false;
+  }
   if (msg.find("xdma") != std::string::npos) return true;
   return std::ranges::any_of(
       names, [&](const std::string& name) { return msg.find(name) != std::string::npos; });
