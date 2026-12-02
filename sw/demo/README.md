@@ -11,6 +11,7 @@ Everything is plain Python 3 stdlib plus `iperf3`, `ethtool`, `ip`, `taskset` an
 sudo python3 sw/demo/nicdemo.py list       # the feature list below, in the terminal
 sudo python3 sw/demo/nicdemo.py check      # preflight: netns, IPs, ping, BAR, PCIe Gen3 x8, irqbalance
 sudo python3 sw/demo/nicdemo.py setup      # build the netns topology if nic_setup.sh hasn't
+sudo python3 sw/demo/nicdemo.py reset      # stuck NIC: kill traffic, rmmod, PCI reset, insmod, setup, check
 sudo python3 sw/demo/nicdemo.py pause      # run one demo
 sudo python3 sw/demo/nicdemo.py all        # every demo in order, Enter between them
 ```

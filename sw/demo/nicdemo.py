@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -25,7 +26,8 @@ def print_list() -> None:
         print(f"     {d.shows}")
         print(f"     {GREY}visual: {d.visual}{RESET}")
     print(f"\n Run one:  {BOLD}sudo python3 sw/demo/nicdemo.py <name>{RESET}   (all: run every demo in order)")
-    print(f" Before a demo:  {BOLD}sudo python3 sw/demo/nicdemo.py check{RESET}\n")
+    print(f" Before a demo:  {BOLD}sudo python3 sw/demo/nicdemo.py check{RESET}")
+    print(f" If the NIC gets stuck:  {BOLD}sudo python3 sw/demo/nicdemo.py reset{RESET}\n")
 
 
 def run(cmd: str) -> subprocess.CompletedProcess:
@@ -105,6 +107,36 @@ def setup(cfg: Config) -> None:
     print(f"\n{GREY}iperf3 servers are started by each demo on ports 5310-5316.{RESET}")
 
 
+def reset(cfg: Config) -> None:
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ko = os.path.join(root, "bazel-bin", "sw", "driver", "eth_xdma.ko")
+    if not os.path.exists(ko):
+        sys.exit(f"{ko} not found: build it once with bazel run //sw/driver:install")
+    cmds = [
+        "pkill -f '[i]perf3'",
+        "pkill -f 'sw/demo/(flowtx|flowrx|rawtx)[.]py'",
+        "pkill -f '[w]hile True: pass'",
+    ]
+    cmds += [f"ip netns del {n}" for n in ("nic_hwtest_dut", "nic_hwtest_far") if os.path.exists(f"/run/netns/{n}")]
+    if os.path.exists("/sys/module/eth_xdma"):
+        cmds.append("rmmod eth_xdma")
+    cmds += [f"echo 1 > /sys/bus/pci/devices/{cfg.pci}/reset", f"insmod {ko}"]
+    for cmd in cmds:
+        print(f"{GREY}${RESET} {cmd}")
+        r = run(cmd)
+        if r.returncode and r.stderr.strip():
+            print(f"  {RED}{r.stderr.strip()}{RESET}")
+    for _ in range(50):
+        if all(os.path.exists(f"/sys/class/net/{i}") for i in cfg.ifs):
+            break
+        time.sleep(0.2)
+    setup(cfg)
+    for _ in range(30):
+        if run(f"ping -c 1 -W 1 {cfg.ips[1]}").returncode == 0:
+            break
+        time.sleep(0.5)
+
+
 def run_demo(name: str, cfg: Config, args) -> bool:
     demo = next(d for d in DEMOS if d.name == name)
     ctx = Ctx(cfg, args)
@@ -138,7 +170,7 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="demos: " + ", ".join(names),
     )
-    ap.add_argument("demo", choices=["list", "check", "setup", "all"] + names)
+    ap.add_argument("demo", choices=["list", "check", "setup", "reset", "all"] + names)
     ap.add_argument("--secs", type=float, default=0, help="seconds per phase (default: per demo)")
     ap.add_argument("--auto", action="store_true", help="don't wait for Enter between phases")
     ap.add_argument("--streams", type=int, default=2, help="iperf3 streams for linerate")
@@ -168,6 +200,9 @@ def main() -> None:
         check(cfg)
         return
     if args.demo == "check":
+        sys.exit(0 if check(cfg) else 1)
+    if args.demo == "reset":
+        reset(cfg)
         sys.exit(0 if check(cfg) else 1)
 
     todo = ORDER if args.demo == "all" else [args.demo]
