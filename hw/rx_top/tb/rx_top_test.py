@@ -139,6 +139,7 @@ async def test_fifo_overflow_recovers(dut) -> None:
         await seq.add_frame(random_frame(200, 600), random_lane())
         await seq.add_idle(2)
     await tb.set_ready(1.0)
+    await seq.add_idle(64)
     for _ in range(40):
         await seq.add_frame(random_frame(4, 600), random_lane())
         await seq.add_idle(random.randint(0, 2))

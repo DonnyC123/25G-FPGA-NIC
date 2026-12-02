@@ -60,6 +60,7 @@ module rx_top
   localparam int USED_W    = $clog2(FIFO_DEPTH) + 1;
 
   axi_stream_if #(.DATA_W(m_axi.DATA_W)) fifo_axi ();
+  axi_stream_if #(.DATA_W(m_axi.DATA_W)) strip_axi ();
 
   rx_eth_stream_t          pcs_stream;
   rx_eth_stream_t          pcs_stream_q;
@@ -67,7 +68,6 @@ module rx_top
 
   logic                    frame_end;
   logic                    crc_drop;
-  logic                    crc_drop_q;
 
   logic                    pcs_end;
   logic [WORDS_W-1:0]      words_d;
@@ -208,14 +208,14 @@ module rx_top
   end
 
   data_pipeline #(
-      .DATA_W    ($bits({pcs_stream, crc_drop, undersize, filter_drop, pause_frame, pause_quanta})),
+      .DATA_W    ($bits({pcs_stream, undersize, filter_drop, pause_frame, pause_quanta})),
       .PIPE_DEPTH(1),
       .RST_EN    (1)
   ) drop_pipeline_inst (
       .clk   (eth_clk),
       .rst   (eth_rst),
-      .data_i({pcs_stream, crc_drop, undersize, filter_drop, pause_frame, pause_quanta}),
-      .data_o({pcs_stream_q, crc_drop_q, undersize_q, filter_drop_q, pause_frame_q, pause_quanta_q})
+      .data_i({pcs_stream, undersize, filter_drop, pause_frame, pause_quanta}),
+      .data_o({pcs_stream_q, undersize_q, filter_drop_q, pause_frame_q, pause_quanta_q})
   );
 
   pause_ctrl #(
@@ -248,7 +248,7 @@ module rx_top
 
   always_comb begin
     fifo_stream      = pcs_stream_q;
-    fifo_stream.drop = pcs_stream_q.drop || crc_drop_q || undersize_q || filter_drop_q || pause_frame_q;
+    fifo_stream.drop = pcs_stream_q.drop || crc_drop || undersize_q || filter_drop_q || pause_frame_q;
     if (discard_q) begin
       fifo_stream.valid = 1'b0;
     end
@@ -258,9 +258,9 @@ module rx_top
     overflow_drop   = fifo_cancel && !fifo_stream.drop;
     pcs_error       = pcs_stream_q.drop && !discard_q;
     undersize_error = undersize_q && !pcs_stream_q.drop && !discard_q;
-    crc_error       = crc_drop_q && !undersize_q && !pcs_stream_q.drop && !discard_q;
-    pause_good      = pause_frame_q && !crc_drop_q && !undersize_q && !pcs_stream_q.drop;
-    filter_error    = filter_drop_q && !pause_frame_q && !crc_drop_q && !undersize_q && !pcs_stream_q.drop && !discard_q;
+    crc_error       = crc_drop && !undersize_q && !pcs_stream_q.drop && !discard_q;
+    pause_good      = pause_frame_q && !crc_drop && !undersize_q && !pcs_stream_q.drop;
+    filter_error    = filter_drop_q && !pause_frame_q && !crc_drop && !undersize_q && !pcs_stream_q.drop && !discard_q;
   end
 
   always_comb begin
@@ -345,11 +345,24 @@ module rx_top
       .m_axi       (fifo_axi)
   );
 
+  skid_buffer #(
+      .DATA_W(m_axi.DATA_W + m_axi.MASK_W + 1)
+  ) fifo_skid_inst (
+      .clk    (axi_clk),
+      .rst    (axi_rst),
+      .data_i ({fifo_axi.data, fifo_axi.mask, fifo_axi.last}),
+      .valid_i(fifo_axi.valid),
+      .ready_o(fifo_axi.ready),
+      .data_o ({strip_axi.data, strip_axi.mask, strip_axi.last}),
+      .valid_o(strip_axi.valid),
+      .ready_i(strip_axi.ready)
+  );
+
   rx_vlan_strip rx_vlan_strip_inst (
       .clk    (axi_clk),
       .rst    (axi_rst),
       .en_i   (vlan_strip_i),
-      .s_axi  (fifo_axi),
+      .s_axi  (strip_axi),
       .m_axi  (m_axi),
       .queue_o(queue_o)
   );

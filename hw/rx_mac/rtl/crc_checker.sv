@@ -11,10 +11,14 @@ module crc_checker
   logic [CRC_W-1:0] crc_d;
   logic [CRC_W-1:0] crc_q;
 
-  logic [CRC_W-1:0] crc_by_bytes [ETH_DATA_BYTES];
-  logic [CRC_W-1:0] crc_next;
-  logic             crc_ok;
-  logic             frame_end;
+  logic [CRC_W-1:0]          crc_by_bytes [ETH_DATA_BYTES];
+  logic [CRC_W-1:0]          crc_next;
+  logic                      frame_end;
+
+  logic [ETH_DATA_BYTES-1:0] ok_d;
+  logic [ETH_DATA_BYTES-1:0] ok_q;
+  logic [LAST_BYTES_W-1:0]   last_bytes_q;
+  logic                      frame_end_q;
 
   crc32_word #(
       .BYTES(ETH_DATA_BYTES)
@@ -26,7 +30,9 @@ module crc_checker
   );
 
   always_comb begin
-    crc_ok    = crc_by_bytes[eth_stream_i.last_bytes] == CRC32_RESIDUE;
+    for (int b = 0; b < ETH_DATA_BYTES; b++) begin
+      ok_d[b] = crc_by_bytes[b] == CRC32_RESIDUE;
+    end
     frame_end = eth_stream_i.valid && eth_stream_i.last;
   end
 
@@ -44,12 +50,19 @@ module crc_checker
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      crc_q <= CRC_INIT;
+      crc_q       <= CRC_INIT;
+      frame_end_q <= 1'b0;
     end else begin
-      crc_q <= crc_d;
+      crc_q       <= crc_d;
+      frame_end_q <= frame_end;
     end
   end
 
-  assign drop_o = frame_end && !crc_ok;
+  always_ff @(posedge clk) begin
+    ok_q         <= ok_d;
+    last_bytes_q <= eth_stream_i.last_bytes;
+  end
+
+  assign drop_o = frame_end_q && !ok_q[last_bytes_q];
 
 endmodule
