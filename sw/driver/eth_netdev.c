@@ -486,16 +486,27 @@ static void tx_ring_drain(struct xdma_tx_ring* tx_ring) {
 	struct xdma_engine* engine = tx_ring->h2c_engine;
 	u32 credits = read_register(&engine->sgdma_regs->credits);
 	u32 done = tx_new_completions(tx_ring);
-	if (done != posted || credits)
-		netdev_warn(tx_ring->net_dev, "tx %u drain at %u of %u, credits %u, status 0x%08x\n", tx_ring->queue,
-			    done, posted, credits, read_register(&engine->regs->status));
+	if (done == posted && !credits)
+		return;
+
+	struct net_device_priv* xndev = netdev_priv(tx_ring->net_dev);
+	struct xdma_dev* xdev = xndev->xdev;
+
+	netdev_warn(tx_ring->net_dev, "tx %u drain at %u of %u, credits %u, status 0x%08x\n", tx_ring->queue, done,
+		    posted, credits, read_register(&engine->regs->status));
+	for (int c = 0; c < xdev->h2c_channel_max; c++)
+		netdev_warn(tx_ring->net_dev, "h2c %d status 0x%08x completed %u\n", c,
+			    read_register(&xdev->engine_h2c[c].regs->status),
+			    read_register(&xdev->engine_h2c[c].regs->completed_desc_count));
 }
 
-static void tx_ring_down(struct xdma_tx_ring* tx_ring) {
+static int tx_ring_down(struct xdma_tx_ring* tx_ring) {
 	tx_ring_drain(tx_ring);
-	stop_tx_sgdma(tx_ring);
+	int rv = stop_tx_sgdma(tx_ring);
 	irq_update_affinity_hint(tx_ring->h2c_engine->msix_irq_line, NULL);
 	free_irq(tx_ring->h2c_engine->msix_irq_line, tx_ring);
+	if (rv)
+		return rv;
 
 	for (u32 ci = tx_ring->driver_ci; ci != tx_ring->driver_pi; ci = (ci + 1) & TX_RING_MASK) {
 		struct xdma_tx_buffer_info* bi = &tx_ring->sw_ring[ci];
@@ -511,12 +522,65 @@ static void tx_ring_down(struct xdma_tx_ring* tx_ring) {
 	tx_ring->driver_ci = 0;
 	tx_ring->last_hw_completed = 0;
 	tx_ring->pending_desc = 0;
+	return 0;
+}
+
+// An engine that never stopped may still fetch the ring, so its memory and channel are never reused
+static void tx_ring_quarantine(struct net_device_priv* xndev, int q) {
+	struct xdma_tx_ring* tx_ring = xndev->tx_rings[q];
+
+	netdev_err(xndev->net_dev, "tx %d quarantined on h2c %u\n", q, xndev->tx_chans[q]);
+	netif_napi_del(&tx_ring->napi);
+	xndev->tx_rings[q] = NULL;
+}
+
+static void eth_tx_ring_release(struct net_device_priv* xndev, int q) {
+	if (!xndev->tx_rings[q])
+		return;
+	tx_ring_free(xndev->tx_rings[q]);
+	xndev->tx_rings[q] = NULL;
+	xndev->epdev->free_tx_chans |= BIT(xndev->tx_chans[q]);
+}
+
+static void eth_tx_rings_down(struct net_device_priv* xndev, int count) {
+	struct eth_pci_dev* epdev = xndev->epdev;
+	int n = xndev->num_tx_queues;
+
+	for (int q = 0; q < count; q++)
+		if (tx_ring_down(xndev->tx_rings[q]))
+			tx_ring_quarantine(xndev, q);
+
+	for (int q = 0; q < n; q++) {
+		if (xndev->tx_rings[q])
+			continue;
+		while (!epdev->free_tx_chans && n - 1 > q)
+			eth_tx_ring_release(xndev, --n);
+		if (epdev->free_tx_chans) {
+			xndev->tx_chans[q] = __ffs(epdev->free_tx_chans);
+			if (!tx_ring_init(xndev, q)) {
+				epdev->free_tx_chans &= ~BIT(xndev->tx_chans[q]);
+				continue;
+			}
+		}
+		while (n - 1 > q)
+			eth_tx_ring_release(xndev, --n);
+		n = q;
+	}
+
+	if (n == xndev->num_tx_queues)
+		return;
+	xndev->num_tx_queues = n;
+	if (n)
+		netif_set_real_num_tx_queues(xndev->net_dev, n);
 }
 
 static int eth_up(struct net_device_priv* xndev) {
 	int rx = 0;
 	int tx = 0;
 	int rv;
+
+	if (!xndev->num_tx_queues)
+		return -ENOSPC;
 
 	for (; rx < xndev->num_rx_queues; rx++) {
 		rv = configure_rx(xndev->rx_rings[rx]);
@@ -547,10 +611,9 @@ static int eth_up(struct net_device_priv* xndev) {
 	return 0;
 
 err:
-	while (tx--) {
-		napi_disable(&xndev->tx_rings[tx]->napi);
-		tx_ring_down(xndev->tx_rings[tx]);
-	}
+	for (int q = 0; q < tx; q++)
+		napi_disable(&xndev->tx_rings[q]->napi);
+	eth_tx_rings_down(xndev, tx);
 	while (rx--)
 		rx_ring_down(xndev->rx_rings[rx]);
 	return rv;
@@ -647,8 +710,7 @@ int eth_close(struct net_device* net_dev) {
 	// TX in reset sinks H2C data, so even a wedged TX drains
 	eth_datapath_reset(xndev, true);
 
-	for (int q = 0; q < xndev->num_tx_queues; q++)
-		tx_ring_down(xndev->tx_rings[q]);
+	eth_tx_rings_down(xndev, xndev->num_tx_queues);
 	// The xbar gives a channel claimed by both ports to the lower one, so release ours
 	eth_tx_chans_write(xndev, false);
 
@@ -685,15 +747,16 @@ static void eth_tx_queue_remove(struct net_device_priv* xndev) {
 	netif_set_real_num_tx_queues(xndev->net_dev, q);
 	netif_tx_start_queue(txq);
 
-	tx_ring_down(tx_ring);
+	int rv = tx_ring_down(tx_ring);
 	// Let the stopped engine's last words leave the H2C stream before the arbiter drops the channel
 	usleep_range(100, 200);
 	xndev->num_tx_queues = q;
 	eth_tx_chans_write(xndev, true);
 
-	tx_ring_free(tx_ring);
-	xndev->tx_rings[q] = NULL;
-	xndev->epdev->free_tx_chans |= BIT(xndev->tx_chans[q]);
+	if (rv)
+		tx_ring_quarantine(xndev, q);
+	else
+		eth_tx_ring_release(xndev, q);
 }
 
 static int eth_tx_queue_add(struct net_device_priv* xndev) {
