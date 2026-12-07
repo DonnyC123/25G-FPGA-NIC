@@ -18,14 +18,15 @@ module handshake_cdc #(
   logic [DATA_W-1:0] hold_q;
   logic              req_d;
   logic              req_q;
-  logic              req_sync [SYNC_DEPTH];
   logic              ack_d;
   logic              ack_q;
-  logic              ack_sync [SYNC_DEPTH];
   logic              take;
 
+  (* ASYNC_REG = "TRUE" *) logic [SYNC_DEPTH-1:0] req_sync_q;
+  (* ASYNC_REG = "TRUE" *) logic [SYNC_DEPTH-1:0] ack_sync_q;
+
   always_comb begin
-    src_ready_o = req_q == ack_sync[SYNC_DEPTH-1];
+    src_ready_o = req_q == ack_sync_q[SYNC_DEPTH-1];
     take        = src_valid_i && src_ready_o;
     hold_d      = hold_q;
     req_d       = req_q;
@@ -48,19 +49,17 @@ module handshake_cdc #(
     hold_q <= hold_d;
   end
 
-  shift_reg #(
-      .DATA_W    (1),
-      .PIPE_DEPTH(SYNC_DEPTH)
-  ) req_sync_inst (
-      .clk   (dst_clk),
-      .rst   (dst_rst),
-      .data_i(req_q),
-      .data_o(req_sync)
-  );
+  always_ff @(posedge dst_clk) begin
+    if (dst_rst) begin
+      req_sync_q <= '0;
+    end else begin
+      req_sync_q <= {req_sync_q[SYNC_DEPTH-2:0], req_q};
+    end
+  end
 
   always_comb begin
-    dst_valid_o = req_sync[SYNC_DEPTH-1] != ack_q;
-    ack_d       = req_sync[SYNC_DEPTH-1];
+    dst_valid_o = req_sync_q[SYNC_DEPTH-1] != ack_q;
+    ack_d       = req_sync_q[SYNC_DEPTH-1];
   end
 
   always_ff @(posedge dst_clk) begin
@@ -71,15 +70,13 @@ module handshake_cdc #(
     end
   end
 
-  shift_reg #(
-      .DATA_W    (1),
-      .PIPE_DEPTH(SYNC_DEPTH)
-  ) ack_sync_inst (
-      .clk   (src_clk),
-      .rst   (src_rst),
-      .data_i(ack_q),
-      .data_o(ack_sync)
-  );
+  always_ff @(posedge src_clk) begin
+    if (src_rst) begin
+      ack_sync_q <= '0;
+    end else begin
+      ack_sync_q <= {ack_sync_q[SYNC_DEPTH-2:0], ack_q};
+    end
+  end
 
   assign dst_data_o = hold_q;
 

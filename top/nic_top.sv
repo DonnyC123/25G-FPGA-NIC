@@ -474,13 +474,21 @@ module nic_top
   end
 
   for (genvar p = 0; p < NIC_PORTS; p++) begin : g_port
+    logic       rx_reset_done_sync;
+    logic       rx_userclk_active_sync;
+    logic       tx_reset_done_sync;
+    logic       tx_userclk_active_sync;
+    logic       gt_powergood_sync;
+    logic       axi_aresetn_sync;
+    logic       rx_soft_rst_sync;
+    logic       tx_soft_rst_sync;
+    logic [7:0] link_status_sync [2];
     logic       rx_ready;
     logic       tx_ready;
-    logic       rx_link_rst;
-    logic       tx_link_rst;
-    logic [1:0] link_rst_sync [2];
-    logic       rx_link_rst_sync;
-    logic       tx_link_rst_sync;
+    logic       rx_link_rst_d;
+    logic       rx_link_rst_q;
+    logic       tx_link_rst_d;
+    logic       tx_link_rst_q;
 
     logic                      rx_paused;
     logic                      rx_pause_valid;
@@ -489,48 +497,60 @@ module nic_top
     logic                      tx_pause_valid;
     pause_req_t                tx_pause_req;
 
-    always_comb begin
-      rx_ready    = rx_reset_done[p] && rx_userclk_active[p] && gt_powergood[p];
-      tx_ready    = tx_reset_done[p] && tx_userclk_active[p] && gt_powergood[p];
-      rx_link_rst = !rx_ready || axi_rst || rx_soft_rst[p];
-      tx_link_rst = !tx_ready || axi_rst || tx_soft_rst[p];
-    end
-
     shift_reg #(
-        .DATA_W    (2),
+        .DATA_W    (8),
         .PIPE_DEPTH(2),
         .RST_EN    (1),
-        .RST_VAL   ('1)
+        .RST_VAL   ('0)
     ) link_rst_sync_inst (
         .clk   (freerun_clk),
         .rst   (freerun_rst_q),
-        .data_i({rx_link_rst, tx_link_rst}),
-        .data_o(link_rst_sync)
+        .data_i({rx_reset_done[p], rx_userclk_active[p], tx_reset_done[p], tx_userclk_active[p],
+                 gt_powergood[p], axi_aresetn, rx_soft_rst[p], tx_soft_rst[p]}),
+        .data_o(link_status_sync)
     );
 
-    assign {rx_link_rst_sync, tx_link_rst_sync} = link_rst_sync[1];
+    always_comb begin
+      {rx_reset_done_sync, rx_userclk_active_sync, tx_reset_done_sync, tx_userclk_active_sync,
+       gt_powergood_sync, axi_aresetn_sync, rx_soft_rst_sync, tx_soft_rst_sync} = link_status_sync[1];
+
+      rx_ready      = rx_reset_done_sync && rx_userclk_active_sync && gt_powergood_sync;
+      tx_ready      = tx_reset_done_sync && tx_userclk_active_sync && gt_powergood_sync;
+      rx_link_rst_d = !rx_ready || !axi_aresetn_sync || rx_soft_rst_sync;
+      tx_link_rst_d = !tx_ready || !axi_aresetn_sync || tx_soft_rst_sync;
+    end
+
+    always_ff @(posedge freerun_clk) begin
+      if (freerun_rst_q) begin
+        rx_link_rst_q <= 1'b1;
+        tx_link_rst_q <= 1'b1;
+      end else begin
+        rx_link_rst_q <= rx_link_rst_d;
+        tx_link_rst_q <= tx_link_rst_d;
+      end
+    end
 
     rst_sync rx_eth_rst_sync_inst (
         .clk  (rx_usrclk[p]),
-        .rst_i(rx_link_rst_sync),
+        .rst_i(rx_link_rst_q),
         .rst_o(rx_eth_rst[p])
     );
 
     rst_sync rx_axi_rst_sync_inst (
         .clk  (axi_aclk),
-        .rst_i(rx_link_rst_sync),
+        .rst_i(rx_link_rst_q),
         .rst_o(rx_axi_rst[p])
     );
 
     rst_sync tx_eth_rst_sync_inst (
         .clk  (tx_usrclk[p]),
-        .rst_i(tx_link_rst_sync),
+        .rst_i(tx_link_rst_q),
         .rst_o(tx_eth_rst[p])
     );
 
     rst_sync tx_axi_rst_sync_inst (
         .clk  (axi_aclk),
-        .rst_i(tx_link_rst_sync),
+        .rst_i(tx_link_rst_q),
         .rst_o(tx_axi_rst[p])
     );
 

@@ -31,16 +31,18 @@ set_property PACKAGE_PIN T6 [get_ports pcie_refclk_clk_n]
 # destination clock period instead of timing it as synchronous.
 # Each SFP port has its own TX and RX user clock (gt0_inst = SFP 1,
 # gt1_inst = SFP 2); the two ports never exchange data with each other.
-set_max_delay -datapath_only -from [get_clocks axi_aclk] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] 2.482
-set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] -to [get_clocks axi_aclk] 4.000
-set_max_delay -datapath_only -from [get_clocks axi_aclk] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] 2.482
-set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] -to [get_clocks axi_aclk] 4.000
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins design_1_wrapper_inst/design_1_i/xdma_1/inst/pcie4_ip_i/inst/design_1_xdma_1_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] 2.482
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] -to [get_clocks -of_objects [get_pins design_1_wrapper_inst/design_1_i/xdma_1/inst/pcie4_ip_i/inst/design_1_xdma_1_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] 4.000
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins design_1_wrapper_inst/design_1_i/xdma_1/inst/pcie4_ip_i/inst/design_1_xdma_1_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] 2.482
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] -to [get_clocks -of_objects [get_pins design_1_wrapper_inst/design_1_i/xdma_1/inst/pcie4_ip_i/inst/design_1_xdma_1_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] 4.000
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] 2.482
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_tx_usrclk2_out[0] gt1_inst/gtwiz_userclk_tx_usrclk2_out[0]}]] -to [get_clocks -of_objects [get_pins {gt0_inst/gtwiz_userclk_rx_usrclk2_out[0] gt1_inst/gtwiz_userclk_rx_usrclk2_out[0]}]] 2.482
 
 # The async FIFO pointer synchronizers need ASYNC_REG so their two flops are
 # placed together, and the gray-coded pointer bits must not skew by more than
 # one period of the fastest clock or the receiver can see a mixed value.
 set_property ASYNC_REG TRUE [get_cells -hierarchical -filter {NAME =~ *_addr_sync_inst/data_shift_reg_q_reg*}]
-set_property ASYNC_REG TRUE [get_cells -hierarchical -filter {NAME =~ *handshake_cdc_inst/req_sync_inst/data_shift_reg_q_reg* || NAME =~ *handshake_cdc_inst/ack_sync_inst/data_shift_reg_q_reg*}]
+set_property ASYNC_REG TRUE [get_cells -hierarchical -filter {NAME =~ *paused_sync_inst/data_shift_reg_q_reg*}]
 set_bus_skew -from [get_cells {g_port[0].tx_top_inst/tx_fifo_ctrl_inst/async_packet_fifo_inst/commit_addr_gray_q_reg[*]}] -to [get_cells {g_port[0].tx_top_inst/tx_fifo_ctrl_inst/async_packet_fifo_inst/commit_addr_sync_inst/data_shift_reg_q_reg[0][*]}] 2.482
 set_bus_skew -from [get_cells {g_port[0].tx_top_inst/tx_fifo_ctrl_inst/async_packet_fifo_inst/rd_addr_gray_q_reg[*]}] -to [get_cells {g_port[0].tx_top_inst/tx_fifo_ctrl_inst/async_packet_fifo_inst/rd_addr_sync_inst/data_shift_reg_q_reg[0][*]}] 2.482
 set_bus_skew -from [get_cells {g_port[0].tx_top_inst/csum_fifo_inst/wr_addr_gray_q_reg[*]}] -to [get_cells {g_port[0].tx_top_inst/csum_fifo_inst/wr_addr_sync_inst/data_shift_reg_q_reg[0][*]}] 2.482
@@ -118,16 +120,14 @@ set_false_path -to [get_cells -hierarchical -filter {NAME =~ *link_rst_sync_inst
 set_property ASYNC_REG TRUE [get_cells -hierarchical -filter {NAME =~ *link_rst_sync_inst/data_shift_reg_q_reg*}]
 set_false_path -to [get_pins -of_objects [get_cells -hierarchical -filter {NAME =~ *rst_sync_inst/sync_q_reg*}] -filter {REF_PIN_NAME == PRE}]
 
-# ---------------------------------------------------------------------------
-# Debug hub
-# ---------------------------------------------------------------------------
-
-# The block design still has jtag_axi_0 and system_ila_0. Clock the debug hub
-# from the always-running 100 MHz clock so they stay reachable even when the
-# GT user clocks are down.
-set_property C_CLK_INPUT_FREQ_HZ 100000000 [get_debug_cores -quiet dbg_hub]
-set_property C_ENABLE_CLK_DIVIDER false [get_debug_cores -quiet dbg_hub]
-connect_debug_port -quiet dbg_hub/clk [get_nets -quiet freerun_clk]
+create_waiver -type METHODOLOGY -id {SYNTH-6} -user nic -objects [get_cells -hierarchical -quiet -filter {NAME =~ *_fifo_inst/*fifo_mem_reg_bram_* || NAME =~ *async_packet_fifo_inst/meta_mem_reg*_bram_* || NAME =~ *entry_bram_inst/memory_reg_*}] -description {FWFT FIFOs and the flow table read RAM with one cycle of latency; no BRAM output register by design, timing met}
+create_waiver -type METHODOLOGY -id {SYNTH-5} -user nic -objects [get_cells -hierarchical -quiet -filter {NAME =~ *async_packet_fifo_inst/meta_mem_reg*}] -description {Small per-row metadata array; distributed RAM is intended}
+create_waiver -type METHODOLOGY -id {LUTAR-1} -user nic -objects [get_cells -hierarchical -quiet -filter {REF_NAME =~ LUT* && (NAME =~ design_1_wrapper_inst/design_1_i/* || NAME =~ gt*_inst/inst/*)}] -description {LUT-driven async resets are internal to Xilinx IP (XDMA, GT wizard)}
+create_waiver -type CDC -id {CDC-1} -user nic -from [get_pins -of_objects [get_cells -hierarchical -quiet -filter {NAME =~ *_fifo_inst/*fifo_mem_reg* || NAME =~ *async_packet_fifo_inst/meta_mem_reg* || NAME =~ *_cdc_inst/hold_q_reg*}] -filter {IS_CLOCK}] -description {Data held stable across a gray-pointer or req/ack synchronized crossing}
+create_waiver -type CDC -id {CDC-13} -user nic -from [get_pins -of_objects [get_cells -hierarchical -quiet -filter {NAME =~ *_cdc_inst/hold_q_reg*}] -filter {IS_CLOCK}] -description {handshake_cdc held data is stable when the synchronized req/ack enables the write}
+create_waiver -type CDC -id {CDC-14} -user nic -from [get_pins -of_objects [get_cells -hierarchical -quiet -filter {NAME =~ *_cdc_inst/hold_q_reg*}] -filter {IS_CLOCK}] -description {handshake_cdc held data is stable when the synchronized req/ack enables the write}
+create_waiver -type CDC -id {CDC-11} -user nic -from [get_pins -of_objects [get_cells -hierarchical -quiet -filter {NAME =~ gt*_inst/inst/*}] -filter {IS_CLOCK}] -description {GT wizard status flops fan out to independent 2-flop synchronizers; each consumer tolerates a one-cycle skew}
+create_waiver -type METHODOLOGY -id {TIMING-9} -user nic -description {CDC through handshake_cdc held data and async FIFO RAM has no capture synchronizer by design; covered by the CDC waivers}
 
 # ---------------------------------------------------------------------------
 # Configuration

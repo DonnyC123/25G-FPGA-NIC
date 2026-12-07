@@ -38,6 +38,8 @@ module alignment_finder
   logic   [BAD_W-1:0] bad_count_q;
   logic               bitslip_d;
   logic               bitslip_q;
+  logic               aligned_d;
+  logic               aligned_q;
   logic               sync_allowed;
 
   always_comb begin
@@ -85,6 +87,8 @@ module alignment_finder
         end
       endcase
     end
+
+    aligned_d = state_d == ALIGNED;
   end
 
   always_ff @(posedge clk) begin
@@ -93,15 +97,17 @@ module alignment_finder
       sync_count_q <= '0;
       bad_count_q  <= '0;
       bitslip_q    <= 1'b0;
+      aligned_q    <= 1'b0;
     end else begin
       state_q      <= state_d;
       sync_count_q <= sync_count_d;
       bad_count_q  <= bad_count_d;
       bitslip_q    <= bitslip_d;
+      aligned_q    <= aligned_d;
     end
   end
 
   assign bitslip_o = bitslip_q;
-  assign aligned_o = state_q == ALIGNED;
+  assign aligned_o = aligned_q;
 
 endmodule
